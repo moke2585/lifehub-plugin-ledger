@@ -39,7 +39,8 @@ class LedgerApkProvider : ContentProvider() {
         return try {
             when (method) {
                 PluginApkProtocol.METHOD_VERSION -> Bundle().apply {
-                    putInt(PluginApkProtocol.KEY_VERSION, PluginApkProtocol.VERSION)
+                    // 记账仍使用协议 v1；不支持分片，保持与旧宿主兼容。
+                    putInt(PluginApkProtocol.KEY_VERSION, 1)
                 }
 
                 PluginApkProtocol.METHOD_MANIFEST -> jsonBundle(readAsset(MANIFEST_FILE))
