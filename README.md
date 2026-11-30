@@ -1,16 +1,18 @@
 # 记账插件（LifeHub）
 
-[LifeHub](https://github.com/moke2585/lifehub) 的第一方记账插件。插件提供 manifest、声明式页面与 Kotlin action/data handler，由宿主统一渲染页面、校验能力并保存数据。
+[LifeHub](https://github.com/moke2585/lifehub) 的第一方记账插件，以独立 headless APK 分发。宿主负责页面渲染与能力授权，插件通过 `ContentProvider` 提供 manifest、页面、action、动态数据与备份。
 
 | 项 | 值 |
 |---|---|
 | 插件 ID | `com.lifehub.plugin.ledger` |
-| 名称 | 记账 |
-| 版本 | 1.7.0 |
+| APK 包名 | `com.lifehub.plugin.ledger` |
+| Provider authority | `com.lifehub.plugin.ledger.provider` |
+| 版本 | 1.7.0（versionCode 1） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 1 |
 | 页面 | 10 |
 | 能力 | `ui.action`、`storage.private` |
+| APK 协议 | v1（内联响应，不使用分片） |
 
 ## 功能
 
@@ -40,9 +42,9 @@
 
 页面结构遵循宿主的 [页面 schema v1](https://github.com/moke2585/lifehub/blob/main/docs/plugin-schema-v1.md)；宿主负责样式、主题与动效，插件只返回节点与数据。
 
-## 数据
+## 数据与备份
 
-旧版内置形态的数据保存在宿主 `PluginStorage`，首次安装 APK 时按以下四个集合迁移：
+旧版内置形态的数据保存在宿主 `PluginStorage`，首次安装 APK 时迁移以下集合：
 
 | 集合 | 内容 |
 |---|---|
@@ -51,21 +53,19 @@
 | `budget` | 月度预算、结转模式与分类预算 |
 | `categories` | 自定义分类与图标注册表 |
 
-当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险。
+当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险；卸载 APK 会删除插件数据库，重新安装后可从宿主旧库再次迁移。
 
-插件不声明网络能力，也不读取插件外部数据。
-
-## 目录
+## 仓库结构
 
 ```text
 lifehub-plugin-ledger/
-├── build.gradle.kts
+├── build.gradle.kts                 # :plugins:ledger，插件共享库
 ├── src/main/java/com/lifehub/app/plugins/LedgerPlugin.kt
 ├── src/main/assets/plugins/com.lifehub.plugin.ledger/
 │   ├── manifest.json
 │   └── pages/*.json
 ├── src/test/java/com/lifehub/app/plugins/LedgerPluginTest.kt
-└── apk/
+└── apk/                             # :plugins:ledger-apk，headless APK
     ├── build.gradle.kts
     └── src/main/
         ├── AndroidManifest.xml
@@ -74,9 +74,11 @@ lifehub-plugin-ledger/
             └── LedgerApkStorage.kt
 ```
 
+宿主不再内置记账；`:plugins:ledger` 作为共享库被 APK 引用，manifest、页面与资产随 APK 打包，由 provider 读取并返回给宿主。
+
 ## 构建与测试
 
-本仓库不能单独构建：`plugin-api`、`plugin-runtime` 与宿主构建脚本位于同级宿主仓库，插件模块由宿主 `settings.gradle.kts` 以 `projectDir` 引入。请把本仓库与 `lifehub` 放在同一父目录。
+本仓库不能单独构建：`plugin-api`、`plugin-runtime` 与宿主构建脚本位于同级宿主仓库。请把本仓库与 `lifehub` 放在同一父目录。
 
 ```powershell
 cd ..\lifehub
@@ -87,20 +89,49 @@ cd ..\lifehub
 # 插件包校验
 .\gradlew.bat :dev-harness:validatePlugins
 
-# 构建包含本插件的调试 APK
-.\gradlew.bat :app:assembleDebug
-
-# 构建独立的记账插件 APK（headless provider）
+# 调试 APK
 .\gradlew.bat :plugins:ledger-apk:assembleDebug
+
+# 签名的发布 APK（需要 lifehub.release.* 或 LIFEHUB_RELEASE_* 签名配置）
+.\gradlew.bat :plugins:ledger-apk:assembleRelease
 ```
 
-## 接入方式
+产物：
 
-宿主 `settings.gradle.kts` 将本仓库映射为 `:plugins:ledger` 与 `:plugins:ledger-apk`。记账已以独立 APK 插件分发，宿主不再内置：
+- Debug：`apk/build/outputs/apk/debug/ledger-apk-debug.apk`
+- Release：`apk/build/outputs/apk/release/ledger-apk-release.apk`
 
-- 未安装 APK 时，插件页显示“记账 未安装”，从插件市场安装。
-- 首次发现 APK 后，宿主把旧内置四个集合导出为 `PluginDataSnapshot`，通过 provider 导入插件数据库。
-- 迁移失败（例如数据超过 512 KiB Binder 上限）时保留旧库，不写入空数据。
-- 卸载 APK 会删除插件数据库；旧库保留，重新安装后再次迁移。
+## 安装与迁移
 
-开发文档：[插件开发指南](https://github.com/moke2585/lifehub/blob/main/docs/plugin-development.md)
+```powershell
+adb install -r lifehub-plugin-ledger\apk\build\outputs\apk\debug\ledger-apk-debug.apk
+```
+
+- 首次发现 APK 后，宿主把旧内置的四个集合导出为 `PluginDataSnapshot`，通过 provider 导入插件数据库；导入成功后才切换到 APK 入口。
+- 迁移失败（例如数据超过 512 KiB）时旧库保留，不写入空数据。
+- 卸载 APK 后宿主不再保留入口；重新安装后再次迁移或通过备份恢复。
+- Debug 与 Release 使用不同签名，切换时需先卸载旧包。
+
+## 发布
+
+推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)：
+
+1. 检出宿主 `main` 与 memo/travel 到同级构建目录；
+2. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
+3. 使用与宿主相同的签名配置构建 `:plugins:ledger-apk:assembleRelease`；
+4. 用 `apksigner` 验签，生成 `plugin-release.json`；
+5. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
+
+需要配置 Secrets：`LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。索引仓库扫描 Release 后开 PR，合并后签名 `registry.json`。
+
+## 参考与授权
+
+- 记账交互参考 [Ivy Wallet](https://github.com/Ivy-Apps/ivy-wallet)、[Cashew](https://github.com/jameskokoska/Cashew)、[My Expenses](https://github.com/mtotschnig/MyExpenses)，仅参考交互，未复制代码或资源。
+- 插件不声明网络能力，数据只保存在插件私有数据库。
+
+## 文档
+
+- [插件开发指南](https://github.com/moke2585/lifehub/blob/main/docs/plugin-development.md)
+- [插件 API](https://github.com/moke2585/lifehub/blob/main/docs/api.md)
+- [APK 插件契约](https://github.com/moke2585/lifehub/blob/main/docs/apk-plugin-v1.md)
+- [页面 schema v1](https://github.com/moke2585/lifehub/blob/main/docs/plugin-schema-v1.md)
