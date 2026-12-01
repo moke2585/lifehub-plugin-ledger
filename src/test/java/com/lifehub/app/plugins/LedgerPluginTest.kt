@@ -371,13 +371,13 @@ class LedgerPluginTest {
             entryParams(java.time.LocalDate.now().toString()) + mapOf("amount" to "100"),
         )
 
-        val list = loadItems()
+        val list = loadItems(currentMonthParams())
         val budgetMetric = list.metrics.first { it.label == "预算剩余" }
         assertEquals("+¥200.00", budgetMetric.value)
         assertEquals(0.333f, budgetMetric.ratio ?: 0f, 0.001f)
         assertEquals(PluginDataTone.POSITIVE, budgetMetric.tone)
 
-        val budget = loadBudget()
+        val budget = loadBudget(currentMonthParams())
         assertEquals("预算剩余", budget.metrics[0].label)
         assertEquals("+¥200.00", budget.metrics[0].value)
         assertEquals("今日还可花", budget.metrics[1].label)
@@ -391,7 +391,7 @@ class LedgerPluginTest {
             handle(LedgerPlugin.ACTION_CLEAR_BUDGET, emptyMap()) is
                 PluginActionResult.Refresh,
         )
-        assertEquals("未设置", loadBudget().metrics[0].value)
+        assertEquals("未设置", loadBudget(currentMonthParams()).metrics[0].value)
     }
 
     @Test
@@ -399,10 +399,10 @@ class LedgerPluginTest {
         handle(LedgerPlugin.ACTION_SET_BUDGET, mapOf("amount" to "50"))
         handle(
             LedgerPlugin.ACTION_SAVE,
-            entryParams("2026-11-11") + mapOf("amount" to "100"),
+            entryParams(LocalDate.now().toString()) + mapOf("amount" to "100"),
         )
 
-        val metric = loadBudget().metrics[0]
+        val metric = loadBudget(currentMonthParams()).metrics[0]
 
         assertEquals("-¥50.00", metric.value)
         assertEquals(PluginDataTone.NEGATIVE, metric.tone)
@@ -486,17 +486,20 @@ class LedgerPluginTest {
             entryParams(LocalDate.now().toString()) + mapOf("amount" to "100"),
         )
 
-        val budget = loadBudget()
+        val budget = loadBudget(currentMonthParams())
         // 上月预算 300 且无支出，全部结转；本月可用 600，已用 100。
         assertEquals("+¥500.00", budget.metrics[0].value)
         assertEquals("¥300.00", budget.metrics[3].value)
         val carryItem = budget.items.first { it.id == "budget-carry" }
         assertEquals("仅结余", carryItem.trailing)
         assertTrue(carryItem.subtitle.contains("+¥300.00"))
-        assertEquals("+¥500.00", loadItems().metrics.first { it.label == "预算剩余" }.value)
+        assertEquals(
+            "+¥500.00",
+            loadItems(currentMonthParams()).metrics.first { it.label == "预算剩余" }.value,
+        )
 
         handle(LedgerPlugin.ACTION_SET_BUDGET_CARRY, mapOf("carry" to "off"))
-        assertEquals("+¥200.00", loadBudget().metrics[0].value)
+        assertEquals("+¥200.00", loadBudget(currentMonthParams()).metrics[0].value)
     }
 
     @Test
@@ -511,7 +514,8 @@ class LedgerPluginTest {
 
         assertEquals(
             "¥500.00",
-            loadBudget().metrics.first { it.label == "当月预算" }.value,
+            loadBudget(mapOf("anchor" to current.toString()))
+                .metrics.first { it.label == "当月预算" }.value,
         )
         assertEquals(
             "¥300.00",
@@ -523,7 +527,10 @@ class LedgerPluginTest {
             LedgerPlugin.ACTION_CLEAR_BUDGET,
             mapOf("anchor" to current.toString()),
         )
-        assertEquals("未设置", loadBudget().metrics[0].value)
+        assertEquals(
+            "未设置",
+            loadBudget(mapOf("anchor" to current.toString())).metrics[0].value,
+        )
         assertEquals(
             "¥300.00",
             loadBudget(mapOf("anchor" to previous.toString()))
@@ -554,7 +561,7 @@ class LedgerPluginTest {
             ),
         )
 
-        val budget = loadBudget()
+        val budget = loadBudget(currentMonthParams())
         val breakfast = budget.items.first { it.title == "早餐" }
         assertEquals("已用 ¥20.00 · 预算 ¥50.00", breakfast.subtitle)
         assertEquals("剩余 ¥30.00", breakfast.trailing)
@@ -574,7 +581,7 @@ class LedgerPluginTest {
         )
         assertTrue(cleared is PluginActionResult.Navigate)
         assertEquals("budget", (cleared as PluginActionResult.Navigate).pageId)
-        assertTrue(loadBudget().items.none { it.title == "早餐" })
+        assertTrue(loadBudget(currentMonthParams()).items.none { it.title == "早餐" })
     }
 
     @Test
@@ -674,6 +681,122 @@ class LedgerPluginTest {
 
         val edit = loadItems().items.single().actions.first().action as PluginAction.Navigate
         assertEquals("🐶", edit.params["categoryEmoji"])
+    }
+
+    @Test
+    fun categoryGridEndsWithCreateEntry() {
+        val grid = loadCategoryGrid()
+
+        assertTrue(grid.items.isNotEmpty())
+        assertTrue(grid.items.any { it.title == "零食" })
+        assertTrue(grid.items.any { it.title == "饮料" })
+        // 普通分类只负责选中，不携带导航动作。
+        assertTrue(grid.items.dropLast(1).all { it.clickAction == null })
+        val create = grid.items.last()
+        assertEquals("自定义", create.title)
+        assertEquals(
+            "category-new",
+            (create.clickAction as PluginAction.Navigate).pageId,
+        )
+    }
+
+    @Test
+    fun deletingCategoryHidesItButKeepsEntries() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams("2026-11-11") + mapOf("category" to "宠物", "categoryEmoji" to "🐶"),
+        )
+        assertTrue(loadCategories().items.any { it.title == "宠物" })
+
+        val result = handle(LedgerPlugin.ACTION_DELETE_CATEGORY, mapOf("name" to "宠物"))
+
+        assertTrue(result is PluginActionResult.Refresh)
+        assertTrue(loadCategories().items.none { it.title == "宠物" })
+        assertEquals(1, storage.count("entries"))
+        assertEquals("宠物", loadItems().items.single().title)
+    }
+
+    @Test
+    fun deletedCategoryCanBeRestored() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams("2026-11-11") + mapOf("category" to "宠物", "categoryEmoji" to "🐶"),
+        )
+        val deleted = handle(LedgerPlugin.ACTION_DELETE_CATEGORY, mapOf("name" to "宠物"))
+        assertTrue(deleted is PluginActionResult.Refresh)
+        val undo = (deleted as PluginActionResult.Refresh).undoAction
+        assertTrue(undo is PluginAction.Host)
+
+        val restored = handle(
+            (undo as PluginAction.Host).actionId,
+            undo.params,
+        )
+
+        assertTrue(restored is PluginActionResult.Refresh)
+        val category = loadCategories().items.first { it.title == "宠物" }
+        assertEquals("🐶", category.leadingText)
+    }
+
+    @Test
+    fun deletingLoanCategoryIsRejected() {
+        val result = handle(LedgerPlugin.ACTION_DELETE_CATEGORY, mapOf("name" to "借钱"))
+
+        assertTrue(result is PluginActionResult.Failure)
+        assertTrue(loadCategories().items.any { it.title == "借钱" })
+    }
+
+    @Test
+    fun editingCategoryRenamesEntriesAndBudget() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams("2026-11-11") + mapOf("category" to "宠物", "categoryEmoji" to "🐶"),
+        )
+        handle(
+            LedgerPlugin.ACTION_SET_CATEGORY_BUDGET,
+            mapOf("category" to "宠物", "amount" to "50"),
+        )
+
+        val result = handle(
+            LedgerPlugin.ACTION_EDIT_CATEGORY,
+            mapOf("oldName" to "宠物", "name" to "萌宠", "icon" to "🐱"),
+        )
+
+        assertTrue(result is PluginActionResult.Navigate)
+        assertEquals(
+            "category-manage",
+            (result as PluginActionResult.Navigate).pageId,
+        )
+        val categories = loadCategories()
+        assertTrue(categories.items.none { it.title == "宠物" })
+        assertEquals("🐱", categories.items.first { it.title == "萌宠" }.leadingText)
+        assertEquals("萌宠", loadItems().items.single().title)
+        val budget = loadBudget()
+        assertTrue(budget.items.any { it.title == "萌宠" })
+        assertTrue(budget.items.none { it.title == "宠物" })
+    }
+
+    @Test
+    fun renamingDefaultCategoryHidesOriginalName() {
+        val result = handle(
+            LedgerPlugin.ACTION_EDIT_CATEGORY,
+            mapOf("oldName" to "餐饮", "name" to "吃饭", "icon" to "🍚"),
+        )
+
+        assertTrue(result is PluginActionResult.Navigate)
+        val names = loadCategories().items.map { it.title }
+        assertTrue(names.contains("吃饭"))
+        assertFalse(names.contains("餐饮"))
+    }
+
+    @Test
+    fun editingLoanCategoryNameIsRejected() {
+        val result = handle(
+            LedgerPlugin.ACTION_EDIT_CATEGORY,
+            mapOf("oldName" to "借钱", "name" to "借款", "icon" to "🤝"),
+        )
+
+        assertTrue(result is PluginActionResult.Failure)
+        assertTrue(loadCategories().items.any { it.title == "借钱" })
     }
 
     @Test
@@ -1010,7 +1133,7 @@ class LedgerPluginTest {
             entryParams(previous) + mapOf("amount" to "400"),
         )
 
-        val budget = loadBudget()
+        val budget = loadBudget(currentMonthParams())
         // 上月预算 300、支出 400，双向结转 -100；本月可用 200。
         assertEquals("+¥200.00", budget.metrics[0].value)
         val carry = budget.items.first { it.id == "budget-carry" }
@@ -1022,7 +1145,7 @@ class LedgerPluginTest {
             LedgerPlugin.ACTION_SET_BUDGET_CARRY,
             mapOf("mode" to "positive"),
         )
-        assertEquals("+¥300.00", loadBudget().metrics[0].value)
+        assertEquals("+¥300.00", loadBudget(currentMonthParams()).metrics[0].value)
     }
 
     @Test
@@ -1061,6 +1184,10 @@ class LedgerPluginTest {
             ) is PluginActionResult.Failure,
         )
     }
+
+    /** 预算相关断言按真实当前月计算，避免跨月后与固定锚点不一致。 */
+    private fun currentMonthParams(): Map<String, String> =
+        mapOf("anchor" to LocalDate.now().toString())
 
     private fun entryParams(date: String): Map<String, String> = mapOf(
         "amount" to "8",
@@ -1156,6 +1283,20 @@ class LedgerPluginTest {
                         pluginId = LedgerPlugin.PLUGIN_ID,
                         pageId = "category-pick",
                         sourceId = LedgerPlugin.SOURCE_CATEGORIES,
+                    ),
+                    storage = storage,
+                ),
+            )
+
+    private fun loadCategoryGrid(): PluginDataResult =
+        LedgerPlugin.dataHandlers
+            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_CATEGORY_GRID))
+            .load(
+                PluginPageDataContext(
+                    request = PluginPageDataRequest(
+                        pluginId = LedgerPlugin.PLUGIN_ID,
+                        pageId = "edit",
+                        sourceId = LedgerPlugin.SOURCE_CATEGORY_GRID,
                     ),
                     storage = storage,
                 ),

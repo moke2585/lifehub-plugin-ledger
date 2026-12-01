@@ -1,8 +1,8 @@
 {
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
-  "version": "1.7.0",
-  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持折叠展开、自定义图标与新建类型，借入借出支持还款关联台账，数据保存在插件私有存储中。",
+  "version": "1.8.0",
+  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，借入借出支持还款关联台账，数据保存在插件私有存储中。",
   "publisher": "LifeHub",
   "icon": "ledger",
   "minHostVersion": 1,
@@ -58,6 +58,16 @@
       "id": "category-new",
       "title": "新建类型",
       "file": "pages/category-new.json"
+    },
+    {
+      "id": "category-manage",
+      "title": "分类管理",
+      "file": "pages/category-manage.json"
+    },
+    {
+      "id": "category-edit",
+      "title": "编辑分类",
+      "file": "pages/category-edit.json"
     },
     {
       "id": "loans",

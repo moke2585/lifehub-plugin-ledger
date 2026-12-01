@@ -13,94 +13,46 @@
       "autofocus": true
     },
     {
-      "type": "chips",
-      "id": "direction",
-      "label": "收支方向",
-      "options": [
+      "type": "row",
+      "children": [
         {
-          "label": "支出",
-          "value": "支出"
+          "type": "segmented",
+          "id": "direction",
+          "options": [
+            {
+              "label": "支出",
+              "value": "支出"
+            },
+            {
+              "label": "收入",
+              "value": "收入"
+            }
+          ],
+          "defaultValue": "支出"
         },
         {
-          "label": "收入",
-          "value": "收入"
+          "type": "datePicker",
+          "id": "date",
+          "placeholder": "选择日期",
+          "defaultToday": true
         }
-      ],
-      "defaultValue": "支出"
-    },
-    {
-      "type": "input",
-      "id": "category",
-      "label": "分类",
-      "placeholder": "输入新分类，或从分类库选择"
-    },
-    {
-      "type": "emojiPicker",
-      "id": "categoryEmoji",
-      "label": "分类图标",
-      "collapsedCount": 10,
-      "options": [
-        "🍜",
-        "🍚",
-        "🍔",
-        "🍰",
-        "☕",
-        "🍺",
-        "🛒",
-        "🛍️",
-        "👕",
-        "💄",
-        "🚕",
-        "🚌",
-        "⛽",
-        "🚄",
-        "✈️",
-        "🏠",
-        "🛋️",
-        "💡",
-        "📱",
-        "💻",
-        "🎮",
-        "🎬",
-        "🎵",
-        "🏃",
-        "⚽",
-        "🎨",
-        "📚",
-        "🐶",
-        "🐱",
-        "🌷",
-        "💊",
-        "🏥",
-        "💇",
-        "🎁",
-        "💰",
-        "💼",
-        "📈",
-        "🧾",
-        "🔁",
-        "🤝"
       ]
     },
     {
-      "type": "button",
-      "label": "从分类库选择",
-      "emphasis": "secondary",
-      "action": {
+      "type": "iconGrid",
+      "sourceId": "ledger_categories_grid",
+      "columns": 5,
+      "selectedInputId": "category",
+      "iconInputId": "categoryEmoji",
+      "maxItems": 19,
+      "collapsedRows": 3,
+      "manageLabel": "管理分类",
+      "manageAction": {
         "type": "navigate",
-        "pageId": "category-pick"
-      }
-    },
-    {
-      "type": "text",
-      "text": "分类可自由输入；从分类库选择会同时带入它的图标，新分类保存后会记住图标。"
-    },
-    {
-      "type": "dateStrip",
-      "id": "date",
-      "days": 7,
-      "label": "日期",
-      "defaultToday": true
+        "pageId": "category-manage"
+      },
+      "emptyTitle": "暂无分类",
+      "emptyMessage": "点击“自定义”新建分类。"
     },
     {
       "type": "input",

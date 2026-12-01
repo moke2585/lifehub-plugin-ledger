@@ -15,6 +15,7 @@ import com.lifehub.pluginapi.PluginDataResult
 import com.lifehub.pluginapi.PluginDataTone
 import com.lifehub.pluginapi.PluginMetric
 import com.lifehub.pluginapi.PluginBar
+import com.lifehub.pluginapi.PluginConfirmDialog
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataHandler
 import com.lifehub.pluginapi.PluginSegment
@@ -55,6 +56,8 @@ internal data class LedgerEntry(
 internal data class LedgerCategoryRegistry(
     /** 分类名到 Emoji 的映射，覆盖默认分类或保存自定义分类。 */
     val emojiByCategory: Map<String, String> = emptyMap(),
+    /** 用户删除的分类；历史记录保留，重新记账时会自动恢复。 */
+    val hiddenCategories: Set<String> = emptySet(),
     val updatedAt: Long = 0,
 )
 
@@ -88,6 +91,8 @@ object LedgerPlugin : PluginModule {
     const val SOURCE_BUDGET: String = "ledger_budget"
     const val SOURCE_SEARCH: String = "ledger_search"
     const val SOURCE_CATEGORIES: String = "ledger_categories"
+    const val SOURCE_CATEGORY_GRID: String = "ledger_categories_grid"
+    const val SOURCE_CATEGORY_MANAGE: String = "ledger_category_manage"
     const val SOURCE_LOANS: String = "ledger_loans"
     const val SOURCE_LOAN_OPTIONS: String = "ledger_loan_options"
 
@@ -111,6 +116,8 @@ object LedgerPlugin : PluginModule {
     private const val PAGE_LOANS = "loans"
     private const val PAGE_CATEGORY_PICK = "category-pick"
     private const val PAGE_CATEGORY_NEW = "category-new"
+    private const val PAGE_CATEGORY_MANAGE = "category-manage"
+    private const val PAGE_CATEGORY_EDIT = "category-edit"
     private const val PAGE_LOAN_MATCH = "loan-match"
     private const val TRASH_RETENTION_DAYS = 30L
     private const val DAY_MILLIS = 24L * 60 * 60 * 1000
@@ -138,10 +145,15 @@ object LedgerPlugin : PluginModule {
     const val ACTION_DRILLDOWN: String = "$PLUGIN_ID.drilldown"
     const val ACTION_LINK_REPAYMENT: String = "$PLUGIN_ID.link_repayment"
     const val ACTION_CREATE_CATEGORY: String = "$PLUGIN_ID.create_category"
+    const val ACTION_EDIT_CATEGORY: String = "$PLUGIN_ID.edit_category"
+    const val ACTION_DELETE_CATEGORY: String = "$PLUGIN_ID.delete_category"
+    const val ACTION_RESTORE_CATEGORY: String = "$PLUGIN_ID.restore_category"
 
     /** 常用分类的默认 Emoji；自定义分类可以覆盖。 */
     private val DEFAULT_CATEGORY_EMOJIS: Map<String, String> = linkedMapOf(
         "餐饮" to "🍜",
+        "零食" to "🍪",
+        "饮料" to "🥤",
         "交通" to "🚕",
         "购物" to "🛍️",
         "居住" to "🏠",
@@ -177,6 +189,9 @@ object LedgerPlugin : PluginModule {
         ACTION_DRILLDOWN to PluginActionHandler { context -> drilldown(context) },
         ACTION_LINK_REPAYMENT to PluginActionHandler { context -> linkRepayment(context) },
         ACTION_CREATE_CATEGORY to PluginActionHandler { context -> createCategory(context) },
+        ACTION_EDIT_CATEGORY to PluginActionHandler { context -> editCategory(context) },
+        ACTION_DELETE_CATEGORY to PluginActionHandler { context -> deleteCategory(context) },
+        ACTION_RESTORE_CATEGORY to PluginActionHandler { context -> restoreCategory(context) },
     )
 
     override val dataHandlers: Map<String, PluginPageDataHandler> = mapOf(
@@ -197,6 +212,12 @@ object LedgerPlugin : PluginModule {
         },
         dataSourceKey(PLUGIN_ID, SOURCE_CATEGORIES) to PluginPageDataHandler { context ->
             loadCategories(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_GRID) to PluginPageDataHandler { context ->
+            loadCategories(context, includeCreate = false)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_MANAGE) to PluginPageDataHandler { context ->
+            loadCategoryManage(context)
         },
         dataSourceKey(PLUGIN_ID, SOURCE_LOANS) to PluginPageDataHandler { context ->
             loadLoans(context)
@@ -1070,24 +1091,38 @@ object LedgerPlugin : PluginModule {
                 ?: DEFAULT_CATEGORY_EMOJIS[category]
                 ?: categoryEmoji(category)
         }
-        if (emoji.isBlank() && category in DEFAULT_CATEGORY_EMOJIS) return
-        if (registry.emojiByCategory[category] == resolved) return
+        if (emoji.isBlank() && category in DEFAULT_CATEGORY_EMOJIS &&
+            category !in registry.hiddenCategories
+        ) {
+            return
+        }
+        if (registry.emojiByCategory[category] == resolved &&
+            category !in registry.hiddenCategories
+        ) {
+            return
+        }
         writeCategoryRegistry(
             storage,
             registry.copy(
                 emojiByCategory = registry.emojiByCategory + (category to resolved),
+                hiddenCategories = registry.hiddenCategories - category,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
     }
 
-    private fun loadCategories(context: PluginPageDataContext): PluginDataResult {
-        val storage = context.storage
-            ?: return PluginDataResult(
-                emptyTitle = "无法加载",
-                emptyMessage = "插件未获得私有存储授权",
-                isError = true,
-            )
+    /**
+     * 分类列表。分类选择页的条目带整行导航动作，末尾为“新建类型”；
+     * 编辑页网格的分类条目不带动作，末尾为“自定义”新建入口。
+     */
+    private data class CategorySnapshot(
+        val names: List<String>,
+        val emojiByCategory: Map<String, String>,
+        val usage: Map<String, Int>,
+    )
+
+    /** 汇总默认分类、自定义分类与历史记录中的分类，并过滤已删除项。 */
+    private fun categorySnapshot(storage: PluginStorage): CategorySnapshot {
         val registry = readCategoryRegistry(storage)
         val entries = readAllEntries(storage)
         val usage = entries.groupingBy { it.category }.eachCount()
@@ -1097,29 +1132,53 @@ object LedgerPlugin : PluginModule {
         val names = (DEFAULT_CATEGORY_EMOJIS.keys +
             registry.emojiByCategory.keys +
             entries.map { it.category })
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it !in registry.hiddenCategories }
             .distinct()
             .sortedWith(
                 compareByDescending<String> { usage[it] ?: 0 }
                     .thenBy { defaultOrder[it] ?: Int.MAX_VALUE }
                     .thenBy { it },
             )
-        val emojiByCategory = DEFAULT_CATEGORY_EMOJIS + registry.emojiByCategory
-        val items = names.take(MAX_CATEGORY_OPTIONS).map { name ->
-            val emoji = emojiByCategory[name] ?: categoryEmoji(name)
+            .take(MAX_CATEGORY_OPTIONS)
+        return CategorySnapshot(
+            names = names,
+            emojiByCategory = DEFAULT_CATEGORY_EMOJIS + registry.emojiByCategory,
+            usage = usage,
+        )
+    }
+
+    private fun loadCategories(
+        context: PluginPageDataContext,
+        includeCreate: Boolean = true,
+    ): PluginDataResult {
+        val storage = context.storage
+            ?: return PluginDataResult(
+                emptyTitle = "无法加载",
+                emptyMessage = "插件未获得私有存储授权",
+                isError = true,
+            )
+        val snapshot = categorySnapshot(storage)
+        val selectable = snapshot.names.map { name ->
+            val emoji = snapshot.emojiByCategory[name] ?: categoryEmoji(name)
             PluginDataItem(
                 id = "category-$name",
                 title = name,
-                subtitle = "已记 ${usage[name] ?: 0} 笔",
+                subtitle = "已记 ${snapshot.usage[name] ?: 0} 笔",
                 leadingText = emoji,
-                clickAction = PluginAction.Navigate(
-                    PAGE_EDIT,
-                    mapOf("category" to name, "categoryEmoji" to emoji),
-                ),
+                // 分类选择页依赖整行点击回填；编辑页网格点击本身就是选中，不需要动作。
+                clickAction = if (includeCreate) {
+                    PluginAction.Navigate(
+                        PAGE_EDIT,
+                        mapOf("category" to name, "categoryEmoji" to emoji),
+                    )
+                } else {
+                    null
+                },
             )
-        } + PluginDataItem(
+        }
+        val items = selectable + PluginDataItem(
             id = "category-new",
-            title = "新建类型",
+            title = if (includeCreate) "新建类型" else "自定义",
             subtitle = "填写类型名并选择图标",
             leadingText = "➕",
             clickAction = PluginAction.Navigate(PAGE_CATEGORY_NEW, emptyMap()),
@@ -1127,7 +1186,48 @@ object LedgerPlugin : PluginModule {
         return PluginDataResult(
             items = items,
             emptyTitle = "暂无分类",
-            emptyMessage = "返回记账页直接输入分类名称即可创建新分类。",
+            emptyMessage = "点击“管理分类”新建或整理分类。",
+        )
+    }
+
+    /** 分类管理列表：点击编辑名称与图标，三点菜单或左滑删除。 */
+    private fun loadCategoryManage(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return PluginDataResult(
+                emptyTitle = "无法加载",
+                emptyMessage = "插件未获得私有存储授权",
+                isError = true,
+            )
+        val snapshot = categorySnapshot(storage)
+        val items = snapshot.names.map { name ->
+            val emoji = snapshot.emojiByCategory[name] ?: categoryEmoji(name)
+            val deleteAction = PluginAction.Host(
+                actionId = ACTION_DELETE_CATEGORY,
+                params = mapOf("name" to name),
+                confirm = PluginConfirmDialog(
+                    title = "删除分类",
+                    message = "删除「$name」后，历史记录仍保留，但新建记账时不再显示该分类。",
+                    confirmLabel = "删除",
+                ),
+            )
+            PluginDataItem(
+                id = "manage-$name",
+                title = name,
+                subtitle = "已记 ${snapshot.usage[name] ?: 0} 笔",
+                leadingText = emoji,
+                clickAction = PluginAction.Navigate(
+                    PAGE_CATEGORY_EDIT,
+                    mapOf("oldName" to name, "name" to name, "icon" to emoji),
+                ),
+                actions = listOf(PluginDataAction(label = "删除", action = deleteAction)),
+                actionsInMenu = true,
+                swipeLeftAction = PluginDataAction(label = "删除", action = deleteAction),
+            )
+        }
+        return PluginDataResult(
+            items = items,
+            emptyTitle = "暂无分类",
+            emptyMessage = "点击下方“新建分类”添加一个分类。",
         )
     }
 
@@ -1149,6 +1249,7 @@ object LedgerPlugin : PluginModule {
             storage,
             registry.copy(
                 emojiByCategory = registry.emojiByCategory + (name to resolved),
+                hiddenCategories = registry.hiddenCategories - name,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
@@ -1156,6 +1257,139 @@ object LedgerPlugin : PluginModule {
         return PluginActionResult.Navigate(
             PAGE_EDIT,
             draft + mapOf("category" to name, "categoryEmoji" to resolved),
+        )
+    }
+
+    /** 编辑分类：可改名和换图标；改名时迁移历史记录、分类预算与注册表。 */
+    private fun editCategory(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val oldName = context.request.params["oldName"]?.trim().orEmpty()
+        if (oldName.isBlank()) return PluginActionResult.Failure("缺少原分类名称")
+        val name = context.request.params["name"]?.trim().orEmpty()
+        if (name.isBlank()) return PluginActionResult.Failure("类型名称不能为空")
+        if (name.length > 40) return PluginActionResult.Failure("类型名称最多 40 个字")
+        val icon = context.request.params["icon"]?.trim().orEmpty()
+        if (icon.length > 8) return PluginActionResult.Failure("类型图标不合法")
+
+        val registry = readCategoryRegistry(storage)
+        val snapshot = categorySnapshot(storage)
+        val oldEmoji = snapshot.emojiByCategory[oldName] ?: categoryEmoji(oldName)
+        val resolved = icon.ifBlank { oldEmoji }
+
+        if (name != oldName) {
+            if (oldName == LOAN_CATEGORY || oldName == REPAY_CATEGORY) {
+                return PluginActionResult.Failure("借贷分类不能改名")
+            }
+            if (snapshot.names.contains(name) || name in registry.emojiByCategory) {
+                return PluginActionResult.Failure("分类「$name」已存在")
+            }
+            readAllEntries(storage)
+                .filter { it.category == oldName }
+                .forEach { entry ->
+                    storage.update(
+                        COLLECTION,
+                        entry.id,
+                        json.encodeToString(entry.copy(category = name)),
+                    )
+                }
+            migrateCategoryBudget(storage, oldName, name)
+        }
+
+        val emojiMap = registry.emojiByCategory.toMutableMap().apply {
+            remove(oldName)
+            put(name, resolved)
+        }
+        val hidden = registry.hiddenCategories.toMutableSet().apply {
+            remove(name)
+            // 改名默认分类时隐藏旧名，避免默认分类再次出现。
+            if (name != oldName && oldName in DEFAULT_CATEGORY_EMOJIS) add(oldName)
+        }
+        writeCategoryRegistry(
+            storage,
+            registry.copy(
+                emojiByCategory = emojiMap,
+                hiddenCategories = hidden,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return PluginActionResult.Navigate(PAGE_CATEGORY_MANAGE, emptyMap())
+    }
+
+    /** 删除分类只隐藏入口，历史记录保留；重新记账时会自动恢复该分类。 */
+    private fun deleteCategory(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val name = context.request.params["name"]?.trim().orEmpty()
+        if (name.isBlank()) return PluginActionResult.Failure("缺少分类名称")
+        if (name == LOAN_CATEGORY || name == REPAY_CATEGORY) {
+            return PluginActionResult.Failure("借贷分类不能删除")
+        }
+        val registry = readCategoryRegistry(storage)
+        val emoji = (DEFAULT_CATEGORY_EMOJIS + registry.emojiByCategory)[name]
+            ?: categoryEmoji(name)
+        writeCategoryRegistry(
+            storage,
+            registry.copy(
+                emojiByCategory = registry.emojiByCategory - name,
+                hiddenCategories = registry.hiddenCategories + name,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        removeCategoryBudget(storage, name)
+        return PluginActionResult.Refresh(
+            message = "已删除分类「$name」",
+            undoLabel = "撤销",
+            undoAction = PluginAction.Host(
+                ACTION_RESTORE_CATEGORY,
+                mapOf("name" to name, "emoji" to emoji),
+            ),
+        )
+    }
+
+    private fun restoreCategory(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val name = context.request.params["name"]?.trim().orEmpty()
+        if (name.isBlank()) return PluginActionResult.Failure("缺少分类名称")
+        val emoji = context.request.params["emoji"]?.trim().orEmpty()
+        val registry = readCategoryRegistry(storage)
+        writeCategoryRegistry(
+            storage,
+            registry.copy(
+                emojiByCategory = if (emoji.isBlank()) {
+                    registry.emojiByCategory
+                } else {
+                    registry.emojiByCategory + (name to emoji)
+                },
+                hiddenCategories = registry.hiddenCategories - name,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return PluginActionResult.Refresh(message = "已恢复分类「$name」")
+    }
+
+    private fun migrateCategoryBudget(storage: PluginStorage, oldName: String, newName: String) {
+        val budget = readBudgetRecord(storage) ?: return
+        val limit = budget.categoryBudgets[oldName] ?: return
+        writeBudget(
+            storage,
+            budget.copy(
+                categoryBudgets = budget.categoryBudgets - oldName + (newName to limit),
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    private fun removeCategoryBudget(storage: PluginStorage, name: String) {
+        val budget = readBudgetRecord(storage) ?: return
+        if (name !in budget.categoryBudgets) return
+        writeBudget(
+            storage,
+            budget.copy(
+                categoryBudgets = budget.categoryBudgets - name,
+                updatedAt = System.currentTimeMillis(),
+            ),
         )
     }
 
