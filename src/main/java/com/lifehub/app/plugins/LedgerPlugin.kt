@@ -139,6 +139,7 @@ object LedgerPlugin : PluginModule {
     const val ACTION_SET_CATEGORY_BUDGET: String = "$PLUGIN_ID.set_category_budget"
     const val ACTION_CLEAR_CATEGORY_BUDGET: String = "$PLUGIN_ID.clear_category_budget"
     const val ACTION_DELETE: String = "$PLUGIN_ID.delete"
+    const val ACTION_COPY: String = "$PLUGIN_ID.copy"
     const val ACTION_RESTORE: String = "$PLUGIN_ID.restore"
     const val ACTION_PERIOD: String = "$PLUGIN_ID.period"
     const val ACTION_SHIFT: String = "$PLUGIN_ID.shift"
@@ -183,6 +184,7 @@ object LedgerPlugin : PluginModule {
         ACTION_SET_CATEGORY_BUDGET to PluginActionHandler { context -> setCategoryBudget(context) },
         ACTION_CLEAR_CATEGORY_BUDGET to PluginActionHandler { context -> clearCategoryBudget(context) },
         ACTION_DELETE to PluginActionHandler { context -> delete(context) },
+        ACTION_COPY to PluginActionHandler { context -> copy(context) },
         ACTION_RESTORE to PluginActionHandler { context -> restore(context) },
         ACTION_PERIOD to PluginActionHandler { context -> setPeriod(context) },
         ACTION_SHIFT to PluginActionHandler { context -> shiftPeriod(context) },
@@ -585,6 +587,31 @@ object LedgerPlugin : PluginModule {
         }
     }
 
+    /** 复制一条记录：内容保持一致，日期改为今天，并生成新的 id 与时间戳。 */
+    private fun copy(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["id"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少记录 ID")
+        val record = storage.get(COLLECTION, id)
+            ?: return PluginActionResult.Failure("记录不存在")
+        val source = runCatching { json.decodeFromString<LedgerEntry>(record.payload) }.getOrNull()
+            ?: return PluginActionResult.Failure("记录数据损坏")
+        val now = System.currentTimeMillis()
+        val duplicate = source.copy(
+            id = UUID.randomUUID().toString(),
+            occurredOn = LocalDate.now().toString(),
+            createdAt = now,
+            updatedAt = now,
+        )
+        return runCatching {
+            storage.insert(COLLECTION, json.encodeToString(duplicate), duplicate.id)
+            PluginActionResult.Refresh("已复制到今天")
+        }.getOrElse { error ->
+            PluginActionResult.Failure("复制失败：${error.message ?: "未知错误"}")
+        }
+    }
+
     private fun restore(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
@@ -870,6 +897,11 @@ object LedgerPlugin : PluginModule {
             listOf(PluginMetric(label = "本月预算", value = "未设置"))
         } else {
             val remaining = availableMinor - expenseMinor
+            val usedRatio = if (availableMinor > 0L) {
+                (expenseMinor.toFloat() / availableMinor).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
             val today = LocalDate.now()
             val dailyAvailable = if (
                 mode == "month" && YearMonth.from(anchor) == YearMonth.from(today)
@@ -884,11 +916,9 @@ object LedgerPlugin : PluginModule {
                     PluginMetric(
                         label = "预算剩余",
                         value = formatSignedMinor(remaining),
-                        ratio = if (availableMinor > 0L) {
-                            (expenseMinor.toFloat() / availableMinor).coerceIn(0f, 1f)
-                        } else {
-                            1f
-                        },
+                        // ratio 供主页小组件的单色进度条使用；consumedRatio 让页面显示红绿双色。
+                        ratio = usedRatio,
+                        consumedRatio = usedRatio,
                         tone = if (remaining < 0L) {
                             PluginDataTone.NEGATIVE
                         } else {
@@ -1851,15 +1881,18 @@ object LedgerPlugin : PluginModule {
                     val availableMinor = monthBudget +
                         budgetCarryMinor(allEntries, budgetRecord, anchor)
                     val remaining = availableMinor - monthExpense
+                    val usedRatio = if (availableMinor > 0L) {
+                        (monthExpense.toFloat() / availableMinor).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
                     add(
                         PluginMetric(
                             label = "预算剩余",
                             value = formatSignedMinor(remaining),
-                            ratio = if (availableMinor > 0L) {
-                                (monthExpense.toFloat() / availableMinor).coerceIn(0f, 1f)
-                            } else {
-                                1f
-                            },
+                            // ratio 供主页小组件的单色进度条使用；consumedRatio 让页面显示红绿双色。
+                            ratio = usedRatio,
+                            consumedRatio = usedRatio,
                             tone = if (remaining < 0L) {
                                 PluginDataTone.NEGATIVE
                             } else {
@@ -2036,6 +2069,10 @@ object LedgerPlugin : PluginModule {
             if (entry.direction == "income") "收入" else "支出"
         }
         val editParams = editParams(entry, returnParams, emojiByCategory)
+        val deleteAction = PluginAction.Host(
+            actionId = ACTION_DELETE,
+            params = mapOf("id" to entry.id),
+        )
 
         return PluginDataItem(
             id = entry.id,
@@ -2051,19 +2088,17 @@ object LedgerPlugin : PluginModule {
                 PluginDataTone.NEGATIVE
             },
             clickAction = PluginAction.Navigate(PAGE_EDIT, editParams),
-            swipeLeftAction = PluginDataAction(
-                label = "删除",
-                action = PluginAction.Host(
-                    actionId = ACTION_DELETE,
-                    params = mapOf("id" to entry.id),
-                ),
-            ),
             actions = listOf(
                 PluginDataAction(
-                    label = "编辑",
-                    action = PluginAction.Navigate(PAGE_EDIT, editParams),
+                    label = "复制",
+                    action = PluginAction.Host(
+                        actionId = ACTION_COPY,
+                        params = mapOf("id" to entry.id),
+                    ),
                 ),
+                PluginDataAction(label = "删除", action = deleteAction),
             ),
+            actionsInMenu = true,
         )
     }
 

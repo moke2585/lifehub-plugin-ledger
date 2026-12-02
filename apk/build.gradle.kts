@@ -30,8 +30,8 @@ android {
         applicationId = "com.lifehub.plugin.ledger"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.8.0"
+        versionCode = 3
+        versionName = "1.9.0"
     }
 
     signingConfigs {

@@ -15,6 +15,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -59,8 +60,11 @@ class LedgerPluginTest {
         assertEquals(PluginDataTone.NEGATIVE, item.tone)
         assertTrue(item.leadingText.isNotBlank())
         assertTrue(item.groupTitle.isNotBlank())
-        assertEquals(1, item.actions.size)
-        assertEquals("删除", item.swipeLeftAction?.label)
+        assertEquals(2, item.actions.size)
+        assertEquals("复制", item.actions[0].label)
+        assertEquals("删除", item.actions[1].label)
+        assertTrue(item.actionsInMenu)
+        assertEquals(null, item.swipeLeftAction)
 
         assertEquals("¥12.34", items.chartTotal)
         val segment = items.segments.single()
@@ -264,7 +268,7 @@ class LedgerPluginTest {
             "1 笔 · 支出 ¥8.00",
             expense.metrics.first { it.label == "筛选结果" }.value,
         )
-        val edit = expense.items.single().actions.first().action as PluginAction.Navigate
+        val edit = expense.items.single().clickAction as PluginAction.Navigate
         assertEquals("month", edit.params["returnPeriod"])
         assertEquals("2026-11-11", edit.params["returnAnchor"])
         assertEquals("expense", edit.params["returnDirection"])
@@ -374,7 +378,7 @@ class LedgerPluginTest {
         val list = loadItems(currentMonthParams())
         val budgetMetric = list.metrics.first { it.label == "预算剩余" }
         assertEquals("+¥200.00", budgetMetric.value)
-        assertEquals(0.333f, budgetMetric.ratio ?: 0f, 0.001f)
+        assertEquals(0.333f, budgetMetric.consumedRatio ?: 0f, 0.001f)
         assertEquals(PluginDataTone.POSITIVE, budgetMetric.tone)
 
         val budget = loadBudget(currentMonthParams())
@@ -406,7 +410,7 @@ class LedgerPluginTest {
 
         assertEquals("-¥50.00", metric.value)
         assertEquals(PluginDataTone.NEGATIVE, metric.tone)
-        assertEquals(1f, metric.ratio ?: 0f, 0.001f)
+        assertEquals(1f, metric.consumedRatio ?: 0f, 0.001f)
     }
 
     @Test
@@ -679,7 +683,7 @@ class LedgerPluginTest {
             (categories.items.last().clickAction as PluginAction.Navigate).pageId,
         )
 
-        val edit = loadItems().items.single().actions.first().action as PluginAction.Navigate
+        val edit = loadItems().items.single().clickAction as PluginAction.Navigate
         assertEquals("🐶", edit.params["categoryEmoji"])
     }
 
@@ -1074,6 +1078,32 @@ class LedgerPluginTest {
         )
         assertEquals(0, storage.count("entries"))
         assertEquals(1, storage.count("entries_trash"))
+    }
+
+    @Test
+    fun copiesEntryWithTodayDate() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams("2026-11-11") + mapOf("note" to "午餐"),
+        )
+        val source = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").single().payload,
+        )
+
+        val result = handle(LedgerPlugin.ACTION_COPY, mapOf("id" to source.id))
+
+        assertTrue(result is PluginActionResult.Refresh)
+        assertEquals("已复制到今天", (result as PluginActionResult.Refresh).message)
+        val entries = storage.list("entries")
+            .map { Json.decodeFromString<LedgerEntry>(it.payload) }
+        assertEquals(2, entries.size)
+        val duplicate = entries.single { it.id != source.id }
+        assertNotEquals(source.id, duplicate.id)
+        assertEquals(LocalDate.now().toString(), duplicate.occurredOn)
+        assertEquals(source.amountMinor, duplicate.amountMinor)
+        assertEquals(source.direction, duplicate.direction)
+        assertEquals(source.category, duplicate.category)
+        assertEquals(source.note, duplicate.note)
     }
 
     @Test
