@@ -22,62 +22,74 @@
     {
       "id": "list",
       "title": "记账",
-      "file": "pages/list.json"
+      "file": "pages/list.json",
+      "fileV2": "pages-v2/list.json"
     },
     {
       "id": "edit",
       "title": "记账记录",
-      "file": "pages/edit.json"
+      "file": "pages/edit.json",
+      "fileV2": "pages-v2/edit.json"
     },
     {
       "id": "stats",
       "title": "统计分析",
-      "file": "pages/stats.json"
+      "file": "pages/stats.json",
+      "fileV2": "pages-v2/stats.json"
     },
     {
       "id": "budget",
       "title": "月度预算",
-      "file": "pages/budget.json"
+      "file": "pages/budget.json",
+      "fileV2": "pages-v2/budget.json"
     },
     {
       "id": "budget-category",
       "title": "分类预算",
-      "file": "pages/budget-category.json"
+      "file": "pages/budget-category.json",
+      "fileV2": "pages-v2/budget-category.json"
     },
     {
       "id": "search",
       "title": "搜索账目",
-      "file": "pages/search.json"
+      "file": "pages/search.json",
+      "fileV2": "pages-v2/search.json"
     },
     {
       "id": "category-pick",
       "title": "选择分类",
-      "file": "pages/category-pick.json"
+      "file": "pages/category-pick.json",
+      "fileV2": "pages-v2/category-pick.json"
     },
     {
       "id": "category-new",
       "title": "新建类型",
-      "file": "pages/category-new.json"
+      "file": "pages/category-new.json",
+      "fileV2": "pages-v2/category-new.json"
     },
     {
       "id": "category-manage",
       "title": "分类管理",
-      "file": "pages/category-manage.json"
+      "file": "pages/category-manage.json",
+      "fileV2": "pages-v2/category-manage.json"
     },
     {
       "id": "category-edit",
       "title": "编辑分类",
-      "file": "pages/category-edit.json"
+      "file": "pages/category-edit.json",
+      "fileV2": "pages-v2/category-edit.json"
     },
     {
       "id": "loans",
       "title": "借还台账",
-      "file": "pages/loans.json"
+      "file": "pages/loans.json",
+      "fileV2": "pages-v2/loans.json"
     },
     {
       "id": "loan-match",
       "title": "关联借款",
-      "file": "pages/loan-match.json"
+      "file": "pages/loan-match.json",
+      "fileV2": "pages-v2/loan-match.json"
     }
   ],
   "dataSchemaVersion": 1,

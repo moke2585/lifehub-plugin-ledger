@@ -966,6 +966,11 @@ object LedgerPlugin : PluginModule {
                     },
                     leadingText = "🔄",
                     groupTitle = "预算设置",
+                    badge = when (carryMode) {
+                        CARRY_POSITIVE -> "仅结余"
+                        CARRY_BOTH -> "双向"
+                        else -> "已关闭"
+                    },
                     tone = when {
                         carryMode == CARRY_OFF -> PluginDataTone.NEUTRAL
                         carryMinor < 0L -> PluginDataTone.NEGATIVE
@@ -998,6 +1003,13 @@ object LedgerPlugin : PluginModule {
                             },
                             leadingText = categoryEmoji(category),
                             groupTitle = "分类预算",
+                            badge = if (categoryRemaining < 0L) "超支" else "正常",
+                            progress = if (limit > 0L) {
+                                (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                null
+                            },
+                            progressLabel = "已用 ${formatMinor(used)} / ${formatMinor(limit)}",
                             tone = if (categoryRemaining < 0L) {
                                 PluginDataTone.NEGATIVE
                             } else {

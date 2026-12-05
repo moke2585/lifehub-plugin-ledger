@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "pageId": "budget",
+  "title": "月度预算",
+  "nodes": [
+    {
+      "type": "pane",
+      "primaryWeight": 0.42,
+      "primary": [
+        {
+          "type": "periodNav",
+          "sourceId": "ledger_budget",
+          "anchorId": "anchor",
+          "shiftAction": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.shift"
+          },
+          "resetLabel": "回到本月"
+        },
+        {
+          "type": "metrics",
+          "sourceId": "ledger_budget"
+        },
+        {
+          "type": "section",
+          "title": "每月预算",
+          "children": [
+            {
+              "type": "input",
+              "id": "amount",
+              "label": "每月预算",
+              "kind": "money",
+              "placeholder": "例如 3000",
+              "validation": {
+                "min": 0,
+                "message": "预算不能为负数"
+              }
+            },
+            {
+              "type": "input",
+              "id": "months",
+              "label": "连续月数（含本月）",
+              "placeholder": "例如 3",
+              "validation": {
+                "min": 1,
+                "max": 60,
+                "message": "连续月数需在 1 到 60 之间"
+              }
+            },
+            {
+              "type": "button",
+              "label": "保存预算",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.set_budget"
+              }
+            },
+            {
+              "type": "button",
+              "label": "保存并应用到连续月份",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.apply_budget_forward"
+              }
+            },
+            {
+              "type": "button",
+              "label": "清除预算",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.clear_budget"
+              }
+            }
+          ]
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "结转与分类预算",
+          "level": 3
+        },
+        {
+          "type": "cardList",
+          "sourceId": "ledger_budget",
+          "columns": 2,
+          "emptyTitle": "暂无预算设置",
+          "emptyMessage": "保存月度预算后，可在这里切换结转方式并管理分类预算。"
+        },
+        {
+          "type": "button",
+          "label": "新增分类预算",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "budget-category"
+          }
+        }
+      ]
+    }
+  ]
+}

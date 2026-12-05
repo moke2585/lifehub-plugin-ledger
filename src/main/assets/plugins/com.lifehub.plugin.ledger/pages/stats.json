@@ -52,8 +52,9 @@
       "sourceId": "ledger_entries"
     },
     {
-      "type": "text",
-      "text": "月度洞察"
+      "type": "title",
+      "text": "月度洞察",
+      "level": 3
     },
     {
       "type": "metrics",

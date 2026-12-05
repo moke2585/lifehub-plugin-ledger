@@ -4,14 +4,10 @@
   "title": "分类管理",
   "nodes": [
     {
-      "type": "text",
-      "text": "点击分类可修改名称和图标；删除后历史记录仍保留，但新建记账时不再显示该分类。"
-    },
-    {
       "type": "recordList",
       "sourceId": "ledger_category_manage",
       "emptyTitle": "暂无分类",
-      "emptyMessage": "点击下方“新建分类”添加一个分类。"
+      "emptyMessage": "点击下方“新建分类”添加一个分类。删除分类后历史记录仍保留。"
     },
     {
       "type": "button",

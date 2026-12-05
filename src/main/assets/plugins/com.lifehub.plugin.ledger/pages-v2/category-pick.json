@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "pageId": "category-pick",
+  "title": "选择分类",
+  "nodes": [
+    {
+      "type": "cardList",
+      "sourceId": "ledger_categories",
+      "columns": 2,
+      "carryInputs": true,
+      "collapsedCount": 6,
+      "emptyTitle": "暂无分类",
+      "emptyMessage": "返回记账页直接输入分类名称即可创建新分类。"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "pageId": "loan-match",
+  "title": "关联借款",
+  "nodes": [
+    {
+      "type": "recordList",
+      "sourceId": "ledger_loan_options",
+      "emptyTitle": "没有可关联的借款",
+      "emptyMessage": "先在借还台账记录一笔“借钱”，再来关联这笔还款。"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "pageId": "category-edit",
+  "title": "编辑分类",
+  "nodes": [
+    {
+      "type": "input",
+      "id": "name",
+      "label": "分类名称",
+      "required": true,
+      "placeholder": "例如：宠物、健身、旅行",
+      "autofocus": true
+    },
+    {
+      "type": "emojiPicker",
+      "id": "icon",
+      "label": "分类图标",
+      "options": [
+        "🍜",
+        "🍚",
+        "🍔",
+        "🍰",
+        "☕",
+        "🍺",
+        "🛒",
+        "🛍️",
+        "👕",
+        "💄",
+        "🚕",
+        "🚌",
+        "⛽",
+        "🚄",
+        "✈️",
+        "🏠",
+        "🛋️",
+        "💡",
+        "📱",
+        "💻",
+        "🎮",
+        "🎬",
+        "🎵",
+        "🏃",
+        "⚽",
+        "🎨",
+        "📚",
+        "🐶",
+        "🐱",
+        "🌷",
+        "💊",
+        "🏥",
+        "💇",
+        "🎁",
+        "💰",
+        "💼",
+        "📈",
+        "🧾",
+        "🔁",
+        "🤝"
+      ]
+    },
+    {
+      "type": "text",
+      "text": "改名会同步更新该分类下的历史记录与分类预算。"
+    },
+    {
+      "type": "button",
+      "label": "保存修改",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.edit_category"
+      }
+    }
+  ]
+}

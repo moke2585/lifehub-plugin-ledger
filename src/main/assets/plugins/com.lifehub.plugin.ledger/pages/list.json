@@ -100,10 +100,6 @@
       }
     },
     {
-      "type": "text",
-      "text": "方向筛选会保留当前周期；点击记录编辑，右侧三点菜单可复制或删除。"
-    },
-    {
       "type": "recordList",
       "sourceId": "ledger_entries",
       "emptyTitle": "暂无记账记录",

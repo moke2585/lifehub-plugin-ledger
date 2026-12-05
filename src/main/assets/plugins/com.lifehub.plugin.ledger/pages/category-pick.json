@@ -4,10 +4,6 @@
   "title": "选择分类",
   "nodes": [
     {
-      "type": "text",
-      "text": "点选分类会带着当前填写的内容返回记账页，并带入该分类的图标；展开后可新建类型。"
-    },
-    {
       "type": "recordList",
       "sourceId": "ledger_categories",
       "carryInputs": true,

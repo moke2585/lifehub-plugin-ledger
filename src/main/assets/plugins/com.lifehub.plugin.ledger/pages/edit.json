@@ -4,55 +4,67 @@
   "title": "记账记录",
   "nodes": [
     {
-      "type": "input",
-      "id": "amount",
-      "label": "金额",
-      "kind": "money",
-      "required": true,
-      "placeholder": "0.00",
-      "autofocus": true
-    },
-    {
-      "type": "row",
+      "type": "section",
+      "title": "金额与方向",
       "children": [
         {
-          "type": "segmented",
-          "id": "direction",
-          "options": [
-            {
-              "label": "支出",
-              "value": "支出"
-            },
-            {
-              "label": "收入",
-              "value": "收入"
-            }
-          ],
-          "defaultValue": "支出"
+          "type": "input",
+          "id": "amount",
+          "label": "金额",
+          "kind": "money",
+          "required": true,
+          "placeholder": "0.00",
+          "autofocus": true
         },
         {
-          "type": "datePicker",
-          "id": "date",
-          "placeholder": "选择日期",
-          "defaultToday": true
+          "type": "row",
+          "children": [
+            {
+              "type": "segmented",
+              "id": "direction",
+              "options": [
+                {
+                  "label": "支出",
+                  "value": "支出"
+                },
+                {
+                  "label": "收入",
+                  "value": "收入"
+                }
+              ],
+              "defaultValue": "支出"
+            },
+            {
+              "type": "datePicker",
+              "id": "date",
+              "placeholder": "选择日期",
+              "defaultToday": true
+            }
+          ]
         }
       ]
     },
     {
-      "type": "iconGrid",
-      "sourceId": "ledger_categories_grid",
-      "columns": 5,
-      "selectedInputId": "category",
-      "iconInputId": "categoryEmoji",
-      "maxItems": 19,
-      "collapsedRows": 3,
-      "manageLabel": "管理分类",
-      "manageAction": {
-        "type": "navigate",
-        "pageId": "category-manage"
-      },
-      "emptyTitle": "暂无分类",
-      "emptyMessage": "点击“自定义”新建分类。"
+      "type": "section",
+      "title": "分类",
+      "children": [
+        {
+          "type": "iconGrid",
+          "sourceId": "ledger_categories_grid",
+          "columns": 5,
+          "selectedInputId": "category",
+          "iconInputId": "categoryEmoji",
+          "maxItems": 19,
+          "collapsedRows": 3,
+          "manageLabel": "管理分类",
+          "manageAction": {
+            "type": "navigate",
+            "pageId": "category-manage"
+          },
+          "emptyTitle": "暂无分类",
+          "emptyMessage": "点击“自定义”新建分类。"
+        }
+      ]
     },
     {
       "type": "input",
@@ -61,29 +73,31 @@
       "placeholder": "可选"
     },
     {
-      "type": "chips",
-      "id": "loanKind",
-      "label": "借贷方向（仅“借钱”分类）",
-      "options": [
+      "type": "section",
+      "title": "借贷（仅“借钱”分类）",
+      "children": [
         {
-          "label": "我借出",
-          "value": "lend"
+          "type": "chips",
+          "id": "loanKind",
+          "label": "借贷方向",
+          "options": [
+            {
+              "label": "我借出",
+              "value": "lend"
+            },
+            {
+              "label": "我借入",
+              "value": "borrow"
+            }
+          ]
         },
         {
-          "label": "我借入",
-          "value": "borrow"
+          "type": "input",
+          "id": "counterparty",
+          "label": "借贷对方",
+          "placeholder": "例如：张三"
         }
       ]
-    },
-    {
-      "type": "input",
-      "id": "counterparty",
-      "label": "借贷对方",
-      "placeholder": "例如：张三（仅“借钱”分类）"
-    },
-    {
-      "type": "text",
-      "text": "记录“借钱”需选择借贷方向并填写对方；从借还台账点“记收款/记还款”可自动关联原借款。"
     },
     {
       "type": "button",
