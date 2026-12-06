@@ -133,5 +133,125 @@
         }
       }
     }
-  ]
+  ],
+  "x-v1": {
+    "nodes": [
+      {
+        "type": "section",
+        "title": "金额与方向",
+        "children": [
+          {
+            "type": "input",
+            "id": "amount",
+            "label": "金额",
+            "kind": "money",
+            "required": true,
+            "placeholder": "0.00",
+            "autofocus": true
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "segmented",
+                "id": "direction",
+                "options": [
+                  {
+                    "label": "支出",
+                    "value": "支出"
+                  },
+                  {
+                    "label": "收入",
+                    "value": "收入"
+                  }
+                ],
+                "defaultValue": "支出"
+              },
+              {
+                "type": "datePicker",
+                "id": "date",
+                "placeholder": "选择日期",
+                "defaultToday": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "分类",
+        "children": [
+          {
+            "type": "iconGrid",
+            "sourceId": "ledger_categories_grid",
+            "columns": 5,
+            "selectedInputId": "category",
+            "iconInputId": "categoryEmoji",
+            "maxItems": 19,
+            "collapsedRows": 3,
+            "manageLabel": "管理分类",
+            "manageAction": {
+              "type": "navigate",
+              "pageId": "category-manage"
+            },
+            "emptyTitle": "暂无分类",
+            "emptyMessage": "点击“自定义”新建分类。"
+          }
+        ]
+      },
+      {
+        "type": "input",
+        "id": "note",
+        "label": "备注",
+        "placeholder": "可选"
+      },
+      {
+        "type": "section",
+        "title": "借贷（仅“借钱”分类）",
+        "children": [
+          {
+            "type": "chips",
+            "id": "loanKind",
+            "label": "借贷方向",
+            "options": [
+              {
+                "label": "我借出",
+                "value": "lend"
+              },
+              {
+                "label": "我借入",
+                "value": "borrow"
+              }
+            ]
+          },
+          {
+            "type": "input",
+            "id": "counterparty",
+            "label": "借贷对方",
+            "placeholder": "例如：张三"
+          }
+        ]
+      },
+      {
+        "type": "button",
+        "label": "保存",
+        "action": {
+          "type": "host",
+          "actionId": "com.lifehub.plugin.ledger.save"
+        }
+      },
+      {
+        "type": "button",
+        "label": "保存并再记一笔",
+        "emphasis": "secondary",
+        "action": {
+          "type": "host",
+          "actionId": "com.lifehub.plugin.ledger.save",
+          "params": {
+            "mode": "continue"
+          }
+        }
+      }
+    ]
+  }
 }
