@@ -5,6 +5,16 @@
         android:allowBackup="false"
         android:label="@string/plugin_name">
 
+        <meta-data
+            android:name="com.lifehub.plugin.apk.id"
+            android:value="com.lifehub.plugin.ledger" />
+        <meta-data
+            android:name="com.lifehub.plugin.apk.protocol"
+            android:value="1" />
+        <meta-data
+            android:name="com.lifehub.plugin.apk.assets"
+            android:value="plugins/com.lifehub.plugin.ledger" />
+
         <provider
             android:name=".LedgerApkProvider"
             android:authorities="com.lifehub.plugin.ledger.provider"
