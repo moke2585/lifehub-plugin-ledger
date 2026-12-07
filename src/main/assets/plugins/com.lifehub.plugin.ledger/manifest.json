@@ -1,7 +1,7 @@
 {
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，借入借出支持还款关联台账，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
   "publisher": "LifeHub",
   "icon": "ledger",
