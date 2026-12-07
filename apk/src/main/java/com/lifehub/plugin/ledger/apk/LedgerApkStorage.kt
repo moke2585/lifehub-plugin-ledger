@@ -144,6 +144,18 @@ class LedgerApkStorage(context: Context) : PluginStorage {
         helper.writableDatabase.delete(TABLE_RECORDS, null, null)
     }
 
+    override fun <T> transaction(block: () -> T): T {
+        val database = helper.writableDatabase
+        database.beginTransaction()
+        return try {
+            val result = block()
+            database.setTransactionSuccessful()
+            result
+        } finally {
+            database.endTransaction()
+        }
+    }
+
     fun readAll(collection: String): List<PluginRecord> {
         val records = mutableListOf<PluginRecord>()
         var offset = 0
@@ -170,19 +182,26 @@ class LedgerApkStorage(context: Context) : PluginStorage {
                 )
             },
         )
-        return json.encodeToString(snapshot)
+        val raw = json.encodeToString(snapshot)
+        val bytes = raw.toByteArray(Charsets.UTF_8).size
+        require(bytes <= PluginApkProtocol.MAX_PAYLOAD_BYTES) {
+            "备份数据 $bytes 字节超过单次导出上限 ${PluginApkProtocol.MAX_PAYLOAD_BYTES} 字节（512 KiB）；" +
+                "请清理存钱罐流水或历史记录后重试"
+        }
+        return raw
     }
 
     fun importSnapshot(raw: String): Int {
-        require(raw.toByteArray(Charsets.UTF_8).size <= PluginApkProtocol.MAX_PAYLOAD_BYTES) {
-            "备份数据超过 Binder 负载上限"
+        val bytes = raw.toByteArray(Charsets.UTF_8).size
+        require(bytes <= PluginApkProtocol.MAX_PAYLOAD_BYTES) {
+            "备份数据 $bytes 字节超过单次导入上限 ${PluginApkProtocol.MAX_PAYLOAD_BYTES} 字节（512 KiB）"
         }
         val snapshot = json.decodeFromString<PluginDataSnapshot>(raw)
         require(snapshot.pluginId == LedgerPlugin.PLUGIN_ID) {
             "备份插件 ID 不匹配：${snapshot.pluginId}"
         }
-        require(snapshot.dataSchemaVersion == DATA_SCHEMA_VERSION) {
-            "备份数据版本不兼容：v${snapshot.dataSchemaVersion}"
+        require(snapshot.dataSchemaVersion in 1..DATA_SCHEMA_VERSION) {
+            "备份数据版本不兼容：v${snapshot.dataSchemaVersion}（支持 1..$DATA_SCHEMA_VERSION）"
         }
 
         var recordCount = 0
@@ -284,7 +303,7 @@ class LedgerApkStorage(context: Context) : PluginStorage {
     }
 
     companion object {
-        const val DATA_SCHEMA_VERSION: Int = 1
+        const val DATA_SCHEMA_VERSION: Int = 2
 
         private const val DATABASE_NAME = "lifehub_ledger_plugin.db"
         private const val DATABASE_VERSION = 1

@@ -15,6 +15,10 @@
     {
       "id": "storage.private",
       "reason": "保存记账记录"
+    },
+    {
+      "id": "notification.send",
+      "reason": "存钱罐目标达成时发送系统通知"
     }
   ],
   "entryPage": "list",
@@ -90,9 +94,27 @@
       "title": "关联借款",
       "file": "pages/loan-match.json",
       "fileV2": "pages-v2/loan-match.json"
+    },
+    {
+      "id": "savings",
+      "title": "存钱罐",
+      "file": "pages/savings.json",
+      "fileV2": "pages-v2/savings.json"
+    },
+    {
+      "id": "savings-detail",
+      "title": "存钱罐详情",
+      "file": "pages/savings-detail.json",
+      "fileV2": "pages-v2/savings-detail.json"
+    },
+    {
+      "id": "savings-edit",
+      "title": "存钱罐",
+      "file": "pages/savings-edit.json",
+      "fileV2": "pages-v2/savings-edit.json"
     }
   ],
-  "dataSchemaVersion": 1,
+  "dataSchemaVersion": 2,
   "quickCreate": {
     "pageId": "edit",
     "label": "记一笔"
@@ -130,6 +152,19 @@
       "action": {
         "type": "navigate",
         "pageId": "budget"
+      },
+      "sensitive": true
+    },
+    {
+      "id": "savings_total",
+      "type": "summary",
+      "title": "存钱罐",
+      "size": "small",
+      "priority": 70,
+      "sourceId": "ledger_savings",
+      "action": {
+        "type": "navigate",
+        "pageId": "savings"
       },
       "sensitive": true
     }

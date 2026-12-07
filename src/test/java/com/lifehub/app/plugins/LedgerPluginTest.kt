@@ -16,10 +16,12 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.TimeZone
 
 class LedgerPluginTest {
 
@@ -1215,6 +1217,534 @@ class LedgerPluginTest {
         )
     }
 
+    @Test
+    fun savingsTransfersAreInternalAndDoNotAffectStats() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "1000",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to LocalDate.now().toString(),
+            ),
+        )
+        val saved = handle(
+            LedgerPlugin.ACTION_SAVE_POT,
+            mapOf(
+                "name" to "换电脑",
+                "emoji" to "💻",
+                "target" to "1200",
+                "deadline" to LocalDate.now().plusMonths(6).toString(),
+                "monthlyPlan" to "100",
+            ),
+        )
+        assertTrue(saved is PluginActionResult.Navigate)
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+
+        val transfer = handle(
+            LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+            mapOf("potId" to potId, "direction" to "in", "amount" to "200"),
+            pageId = "savings-detail",
+        )
+        assertTrue(transfer is PluginActionResult.Refresh)
+        assertEquals(1, storage.count("savings_transfers"))
+
+        val savings = loadSavings()
+        assertEquals("¥200.00", savings.metrics.first { it.label == "已存总额" }.value)
+        assertEquals("+¥800.00", savings.metrics.first { it.label == "可用余额" }.value)
+        val item = savings.items.first()
+        assertEquals("💻 换电脑", item.title)
+        assertEquals("+¥200.00", item.trailing)
+        assertEquals(0.1667f, item.progress ?: 0f, 0.001f)
+
+        // 存取是内部划转，不改变收支统计。
+        val summary = loadSummary()
+        assertEquals("+¥1000.00", summary.metrics.first { it.label == "结余" }.value)
+
+        val detail = loadSavingsDetail(potId)
+        assertEquals("+¥200.00", detail.metrics.first { it.label == "当前余额" }.value)
+        assertEquals(1, detail.items.size)
+
+        handle(
+            LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+            mapOf("potId" to potId, "direction" to "out", "amount" to "50"),
+            pageId = "savings-detail",
+        )
+        assertEquals("¥150.00", loadSavings().metrics.first { it.label == "已存总额" }.value)
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+                mapOf("potId" to potId, "direction" to "out", "amount" to "1000"),
+                pageId = "savings-detail",
+            ) is PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun archivesSavingsPotAndKeepsBalance() {
+        handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "旅行"))
+        val pot = Json.decodeFromString<SavingsPot>(
+            storage.list("savings_pots").single().payload,
+        )
+        handle(
+            LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+            mapOf("potId" to pot.id, "direction" to "in", "amount" to "100"),
+            pageId = "savings-detail",
+        )
+
+        handle(
+            LedgerPlugin.ACTION_ARCHIVE_POT,
+            mapOf("id" to pot.id, "archived" to "true"),
+        )
+        val archived = loadSavings().items.first()
+        assertEquals("已归档", archived.badge)
+        assertEquals("+¥100.00", archived.trailing)
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+                mapOf("potId" to pot.id, "direction" to "in", "amount" to "10"),
+                pageId = "savings-detail",
+            ) is PluginActionResult.Failure,
+        )
+
+        handle(
+            LedgerPlugin.ACTION_ARCHIVE_POT,
+            mapOf("id" to pot.id, "archived" to "false"),
+        )
+        assertNotEquals("已归档", loadSavings().items.first().badge)
+    }
+
+    @Test
+    fun rejectsInvalidSavingsPot() {
+        assertTrue(
+            handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "")) is PluginActionResult.Failure,
+        )
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_SAVE_POT,
+                mapOf("name" to "测试", "target" to "-1"),
+            ) is PluginActionResult.Failure,
+        )
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_SAVE_POT,
+                mapOf("name" to "测试", "autoSaveDay" to "31"),
+            ) is PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun closesPreviousMonthToPotAndDoesNotCarryAgain() {
+        val previous = YearMonth.now().minusMonths(1)
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "500", "anchor" to previous.atDay(1).toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "400", "anchor" to LocalDate.now().toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "200",
+                "direction" to "支出",
+                "category" to "餐饮",
+                "date" to previous.atDay(10).toString(),
+            ),
+        )
+        val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "备用金"))
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+
+        val before = loadBudget(currentMonthParams())
+        val closeItem = before.items.firstOrNull { it.id == "budget-close" }
+        assertNotNull(closeItem)
+        assertTrue(closeItem!!.subtitle.contains("结余 +¥300.00"))
+
+        val closed = handle(
+            LedgerPlugin.ACTION_CLOSE_MONTH,
+            mapOf(
+                "month" to previous.toString(),
+                "mode" to "to_pot",
+                "potId" to potId,
+            ),
+        )
+        assertTrue(closed is PluginActionResult.Refresh)
+        assertEquals(1, storage.count("savings_months"))
+        assertEquals(1, storage.count("savings_transfers"))
+        assertEquals("+¥300.00", loadSavings().items.first().trailing)
+
+        // to_pot 后不再结转到本月预算。
+        val after = loadBudget(currentMonthParams())
+        assertEquals("+¥400.00", after.metrics.first().value)
+        assertTrue(after.items.none { it.id == "budget-close" })
+
+        // 同一月份不能重复结算。
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_CLOSE_MONTH,
+                mapOf("month" to previous.toString(), "mode" to "to_pot", "potId" to potId),
+            ) is PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun carryNextWritesSavingsMonthAndAddsToCurrentBudget() {
+        val previous = YearMonth.now().minusMonths(1)
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "500", "anchor" to previous.atDay(1).toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "400", "anchor" to LocalDate.now().toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "200",
+                "direction" to "支出",
+                "category" to "交通",
+                "date" to previous.atDay(5).toString(),
+            ),
+        )
+
+        val closed = handle(
+            LedgerPlugin.ACTION_CLOSE_MONTH,
+            mapOf("month" to previous.toString(), "mode" to "carry_next"),
+        )
+        assertTrue(closed is PluginActionResult.Refresh)
+
+        val row = Json.decodeFromString<SavingsMonth>(
+            storage.get("savings_months", previous.toString())!!.payload,
+        )
+        assertEquals("carry_next", row.mode)
+        assertEquals(30_000L, row.amountMinor)
+        assertEquals(50_000L, row.snapshotBudgetMinor)
+        assertEquals(20_000L, row.snapshotExpenseMinor)
+
+        val budget = loadBudget(currentMonthParams())
+        assertEquals("+¥700.00", budget.metrics.first().value)
+    }
+
+    @Test
+    fun setsDefaultCarryPot() {
+        val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "默认罐"))
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+
+        val result = handle(
+            LedgerPlugin.ACTION_SET_CARRY_DESTINATION,
+            mapOf("destination" to "pot", "potId" to potId),
+        )
+        assertTrue(result is PluginActionResult.Refresh)
+
+        val budget = Json.decodeFromString<LedgerBudget>(
+            storage.get("budget", "monthly")!!.payload,
+        )
+        assertEquals("pot", budget.carryDestination)
+        assertEquals(potId, budget.carryPotId)
+        assertTrue(loadSavings().items.first().subtitle.contains("默认接收罐"))
+    }
+
+    @Test
+    fun closedMonthShowsAdjustmentAfterExpenseDeleted() {
+        val previous = YearMonth.now().minusMonths(1)
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "500", "anchor" to previous.atDay(1).toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "200",
+                "direction" to "支出",
+                "category" to "购物",
+                "date" to previous.atDay(12).toString(),
+            ),
+        )
+        val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "调整罐"))
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+        handle(
+            LedgerPlugin.ACTION_CLOSE_MONTH,
+            mapOf("month" to previous.toString(), "mode" to "to_pot", "potId" to potId),
+        )
+
+        val expenseId = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").single().payload,
+        ).id
+        handle(LedgerPlugin.ACTION_DELETE, mapOf("id" to expenseId))
+
+        val budget = loadBudget(currentMonthParams())
+        val adjust = budget.items.firstOrNull { it.id == "budget-close-adjust" }
+        assertNotNull(adjust)
+        assertTrue(adjust!!.subtitle.contains("¥200.00"))
+
+        val result = handle(
+            LedgerPlugin.ACTION_CLOSE_MONTH,
+            mapOf("month" to previous.toString(), "mode" to "adjust"),
+        )
+        assertTrue(result is PluginActionResult.Refresh)
+        assertEquals(2, storage.count("savings_transfers"))
+        assertEquals("+¥500.00", loadSavings().items.first().trailing)
+
+        // 差额只能补存一次。
+        assertTrue(
+            handle(
+                LedgerPlugin.ACTION_CLOSE_MONTH,
+                mapOf("month" to previous.toString(), "mode" to "adjust"),
+            ) is PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun spendRedeemCreatesExpenseAndAdjustsSavings() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "1000",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to LocalDate.now().toString(),
+            ),
+        )
+        val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "消费罐"))
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+        handle(
+            LedgerPlugin.ACTION_TRANSFER_SAVINGS,
+            mapOf("potId" to potId, "direction" to "in", "amount" to "300"),
+            pageId = "savings-detail",
+        )
+
+        val redeem = handle(
+            LedgerPlugin.ACTION_SPEND_REDEEM,
+            mapOf(
+                "potId" to potId,
+                "amount" to "120",
+                "category" to "餐饮",
+                "date" to LocalDate.now().toString(),
+                "requestId" to "req-1",
+            ),
+            pageId = "savings-detail",
+        )
+        assertTrue(redeem is PluginActionResult.Refresh)
+        assertEquals(2, storage.count("entries"))
+        assertEquals(2, storage.count("savings_transfers"))
+        assertEquals(1, storage.count("savings_pots"))
+        val savings = loadSavings()
+        assertEquals(3, savings.items.size)
+        assertEquals("+¥180.00", savings.items.first().trailing)
+        assertEquals("¥120.00", loadSummary().metrics.first { it.label == "本月支出" }.value)
+
+        // 同一个 requestId 不重复记账。
+        handle(
+            LedgerPlugin.ACTION_SPEND_REDEEM,
+            mapOf(
+                "potId" to potId,
+                "amount" to "120",
+                "category" to "餐饮",
+                "requestId" to "req-1",
+            ),
+            pageId = "savings-detail",
+        )
+        assertEquals(2, storage.count("entries"))
+        assertEquals(2, storage.count("savings_transfers"))
+
+        // 关联支出不允许直接删除。
+        val entries = storage.list("entries")
+            .map { Json.decodeFromString<LedgerEntry>(it.payload) }
+        assertEquals(setOf("expense", "income"), entries.map { it.direction }.toSet())
+        val expense = entries.first { it.direction == "expense" }
+        assertEquals("餐饮", expense.category)
+        assertTrue(
+            handle(LedgerPlugin.ACTION_DELETE, mapOf("id" to expense.id)) is
+                PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun autoSaveRunsOncePerMonth() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "1000",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to LocalDate.now().toString(),
+            ),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE_POT,
+            mapOf(
+                "name" to "自动罐",
+                "monthlyPlan" to "100",
+                "autoSaveDay" to "1",
+            ),
+        )
+
+        loadSavings()
+        loadSavings()
+        assertEquals(1, storage.count("savings_transfers"))
+        val transfer = Json.decodeFromString<SavingsTransfer>(
+            storage.list("savings_transfers").single().payload,
+        )
+        assertEquals("auto", transfer.source)
+        assertEquals(10_000L, transfer.amountMinor)
+        assertEquals("+¥100.00", loadSavings().items.first().trailing)
+    }
+
+    @Test
+    fun roundUpGeneratesMonthlyTransferOnce() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "1000",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to LocalDate.now().toString(),
+            ),
+        )
+        val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "零钱罐"))
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+        handle(
+            LedgerPlugin.ACTION_SET_CARRY_DESTINATION,
+            mapOf("destination" to "pot", "potId" to potId),
+        )
+        handle(
+            LedgerPlugin.ACTION_SET_ROUND_UP,
+            mapOf("enabled" to "true", "potId" to potId),
+        )
+        val previous = YearMonth.now().minusMonths(1)
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "12.34",
+                "direction" to "支出",
+                "category" to "餐饮",
+                "date" to previous.atDay(10).toString(),
+            ),
+        )
+
+        loadSavings()
+        loadSavings()
+        val roundUp = storage.list("savings_transfers")
+            .map { Json.decodeFromString<SavingsTransfer>(it.payload) }
+            .single { it.source == "round_up" }
+        assertEquals(66L, roundUp.amountMinor)
+        assertEquals("零钱攒入 $previous", roundUp.note)
+        assertEquals("¥0.66", loadSavings().metrics.first().value)
+    }
+
+    @Test
+    fun salaryIncomeAutoTransfersToPot() {
+        val saved = handle(
+            LedgerPlugin.ACTION_SAVE_POT,
+            mapOf("name" to "工资罐", "monthlyPlan" to "100"),
+        )
+        val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+        handle(
+            LedgerPlugin.ACTION_SET_SALARY_AUTO,
+            mapOf("enabled" to "true", "potId" to potId),
+        )
+
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "1000",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to LocalDate.now().toString(),
+            ),
+        )
+
+        assertEquals(1, storage.count("savings_transfers"))
+        assertEquals("+¥100.00", loadSavings().items.first().trailing)
+    }
+
+    @Test
+    fun closesDecemberAcrossYearBoundary() {
+        val original = LedgerPlugin.todayProvider
+        LedgerPlugin.todayProvider = { LocalDate.of(2027, 1, 5) }
+        try {
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "500", "anchor" to "2026-12-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "400", "anchor" to "2027-01-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                mapOf(
+                    "amount" to "200",
+                    "direction" to "支出",
+                    "category" to "餐饮",
+                    "date" to "2026-12-10",
+                ),
+            )
+            val saved = handle(LedgerPlugin.ACTION_SAVE_POT, mapOf("name" to "跨年罐"))
+            val potId = (saved as PluginActionResult.Navigate).params.getValue("potId")
+
+            val before = loadBudget(mapOf("anchor" to "2027-01-05"))
+            assertNotNull(before.items.firstOrNull { it.id == "budget-close" })
+
+            val closed = handle(
+                LedgerPlugin.ACTION_CLOSE_MONTH,
+                mapOf("month" to "2026-12", "mode" to "to_pot", "potId" to potId),
+            )
+            assertTrue(closed is PluginActionResult.Refresh)
+            assertEquals(
+                "+¥400.00",
+                loadBudget(mapOf("anchor" to "2027-01-05")).metrics.first().value,
+            )
+            assertNotNull(storage.get("savings_months", "2026-12"))
+        } finally {
+            LedgerPlugin.todayProvider = original
+        }
+    }
+
+    @Test
+    fun autoSaveUsesInjectedDateAtNewYearUnderShiftedTimeZone() {
+        val originalProvider = LedgerPlugin.todayProvider
+        val originalZone = TimeZone.getDefault()
+        try {
+            // UTC+14 最早跨年，验证自动存入日期跟随可注入时钟而不是时区偏移。
+            TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"))
+            LedgerPlugin.todayProvider = { LocalDate.of(2027, 1, 1) }
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                mapOf(
+                    "amount" to "1000",
+                    "direction" to "收入",
+                    "category" to "工资",
+                    "date" to "2026-12-31",
+                ),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE_POT,
+                mapOf(
+                    "name" to "跨年自动罐",
+                    "monthlyPlan" to "100",
+                    "autoSaveDay" to "1",
+                ),
+            )
+
+            loadSavings()
+
+            val transfer = Json.decodeFromString<SavingsTransfer>(
+                storage.list("savings_transfers").single().payload,
+            )
+            assertEquals("auto", transfer.source)
+            assertEquals("2027-01-01", transfer.occurredOn)
+            assertEquals("自动存入 2027-01", transfer.note)
+            loadSavings()
+            assertEquals(1, storage.count("savings_transfers"))
+        } finally {
+            LedgerPlugin.todayProvider = originalProvider
+            TimeZone.setDefault(originalZone)
+        }
+    }
+
     /** 预算相关断言按真实当前月计算，避免跨月后与固定锚点不一致。 */
     private fun currentMonthParams(): Map<String, String> =
         mapOf("anchor" to LocalDate.now().toString())
@@ -1356,6 +1886,35 @@ class LedgerPluginTest {
                         pageId = "loan-match",
                         sourceId = LedgerPlugin.SOURCE_LOAN_OPTIONS,
                         params = mapOf("repaymentId" to repaymentId),
+                    ),
+                    storage = storage,
+                ),
+            )
+
+    private fun loadSavings(): PluginDataResult =
+        LedgerPlugin.dataHandlers
+            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_SAVINGS))
+            .load(
+                PluginPageDataContext(
+                    request = PluginPageDataRequest(
+                        pluginId = LedgerPlugin.PLUGIN_ID,
+                        pageId = "savings",
+                        sourceId = LedgerPlugin.SOURCE_SAVINGS,
+                    ),
+                    storage = storage,
+                ),
+            )
+
+    private fun loadSavingsDetail(potId: String): PluginDataResult =
+        LedgerPlugin.dataHandlers
+            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_SAVINGS_DETAIL))
+            .load(
+                PluginPageDataContext(
+                    request = PluginPageDataRequest(
+                        pluginId = LedgerPlugin.PLUGIN_ID,
+                        pageId = "savings-detail",
+                        sourceId = LedgerPlugin.SOURCE_SAVINGS_DETAIL,
+                        params = mapOf("potId" to potId),
                     ),
                     storage = storage,
                 ),

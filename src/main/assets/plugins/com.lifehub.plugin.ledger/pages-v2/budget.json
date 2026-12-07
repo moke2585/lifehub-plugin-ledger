@@ -97,6 +97,15 @@
             "type": "navigate",
             "pageId": "budget-category"
           }
+        },
+        {
+          "type": "button",
+          "label": "存钱罐",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "savings"
+          }
         }
       ]
     }

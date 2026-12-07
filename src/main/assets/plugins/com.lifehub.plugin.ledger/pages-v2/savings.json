@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "pageId": "savings",
+  "title": "存钱罐",
+  "topBarActions": [
+    {
+      "icon": "add",
+      "contentDescription": "新建存钱罐",
+      "action": {
+        "type": "navigate",
+        "pageId": "savings-edit"
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "type": "pane",
+      "primaryWeight": 0.42,
+      "primary": [
+        {
+          "type": "metrics",
+          "sourceId": "ledger_savings"
+        },
+        {
+          "type": "text",
+          "text": "存钱罐是内部资金划转：存入和取出不计入收入、支出、分类统计与趋势图。"
+        },
+        {
+          "type": "button",
+          "label": "新建存钱罐",
+          "action": {
+            "type": "navigate",
+            "pageId": "savings-edit"
+          }
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "我的存钱罐",
+          "level": 3
+        },
+        {
+          "type": "cardList",
+          "sourceId": "ledger_savings",
+          "columns": 2,
+          "emptyTitle": "还没有存钱罐",
+          "emptyMessage": "新建一个存钱罐，把预算结余或闲置资金存起来。"
+        }
+      ]
+    }
+  ]
+}

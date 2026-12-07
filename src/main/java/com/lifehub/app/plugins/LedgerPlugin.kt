@@ -79,6 +79,72 @@ internal data class LedgerBudget(
     val categoryBudgets: Map<String, Long> = emptyMap(),
     /** 按 "YYYY-MM" 保存的每月预算；0 表示该月已清除。旧数据的 amountMinor 作为默认值。 */
     val monthlyBudgets: Map<String, Long> = emptyMap(),
+    /** 预算结余去向：budget（结转下月预算）或 pot（存入存钱罐）。 */
+    val carryDestination: String = "budget",
+    /** carryDestination=pot 时使用的默认接收罐。 */
+    val carryPotId: String = "",
+    /** 是否开启零钱攒入。 */
+    val roundUpEnabled: Boolean = false,
+    /** 零钱攒入的接收罐；为空时使用 carryPotId。 */
+    val roundUpPotId: String = "",
+    /** 工资收入入账时自动转入存钱罐。 */
+    val salaryAutoEnabled: Boolean = false,
+    val salaryPotId: String = "",
+)
+
+/** 存钱罐；金额以最小货币单位保存。targetMinor = 0 表示自由罐。 */
+@Serializable
+internal data class SavingsPot(
+    val id: String,
+    val name: String,
+    val emoji: String = "🐷",
+    val targetMinor: Long = 0L,
+    /** 目标日期 YYYY-MM-DD；空表示未设置。 */
+    val deadline: String = "",
+    val monthlyPlanMinor: Long = 0L,
+    /** 每月自动存入日 1..28；0 表示关闭。 */
+    val autoSaveDay: Int = 0,
+    val archived: Boolean = false,
+    /** 目标达成通知只发送一次。 */
+    val targetNotified: Boolean = false,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/** 存钱罐资金流水；内部划转，不计入收支统计。 */
+@Serializable
+internal data class SavingsTransfer(
+    val id: String,
+    val potId: String,
+    /** in 存入 / out 取出。 */
+    val direction: String,
+    val amountMinor: Long,
+    val occurredOn: String,
+    /** manual / budget_close / spend_redeem / auto / round_up。 */
+    val source: String = "manual",
+    /** spend_redeem 关联的 expense 记录 id。 */
+    val linkedEntryId: String = "",
+    val note: String = "",
+    val createdAt: Long,
+    /** 自动化/核销请求的幂等键。 */
+    val requestId: String = "",
+)
+
+/** 已关闭月份的预算结算事实；id 为 YYYY-MM。 */
+@Serializable
+internal data class SavingsMonth(
+    val id: String,
+    val month: String,
+    /** to_pot / carry_next / reset。 */
+    val mode: String,
+    val potId: String = "",
+    /** 预算结余；carry_next 时允许为负。 */
+    val amountMinor: Long,
+    val snapshotBudgetMinor: Long,
+    val snapshotCarryMinor: Long,
+    val snapshotIncomeMinor: Long,
+    val snapshotExpenseMinor: Long,
+    val closedAt: Long,
 )
 
 object LedgerPlugin : PluginModule {
@@ -95,6 +161,8 @@ object LedgerPlugin : PluginModule {
     const val SOURCE_CATEGORY_MANAGE: String = "ledger_category_manage"
     const val SOURCE_LOANS: String = "ledger_loans"
     const val SOURCE_LOAN_OPTIONS: String = "ledger_loan_options"
+    const val SOURCE_SAVINGS: String = "ledger_savings"
+    const val SOURCE_SAVINGS_DETAIL: String = "ledger_savings_detail"
 
     const val LOAN_CATEGORY: String = "借钱"
     const val REPAY_CATEGORY: String = "还钱"
@@ -107,6 +175,9 @@ object LedgerPlugin : PluginModule {
     private const val BUDGET_ID = "monthly"
     private const val CATEGORY_COLLECTION = "categories"
     private const val CATEGORY_ID = "registry"
+    private const val SAVINGS_POT_COLLECTION = "savings_pots"
+    private const val SAVINGS_TRANSFER_COLLECTION = "savings_transfers"
+    private const val SAVINGS_MONTH_COLLECTION = "savings_months"
     private const val PAGE_LIST = "list"
     private const val PAGE_EDIT = "edit"
     private const val PAGE_STATS = "stats"
@@ -119,15 +190,37 @@ object LedgerPlugin : PluginModule {
     private const val PAGE_CATEGORY_MANAGE = "category-manage"
     private const val PAGE_CATEGORY_EDIT = "category-edit"
     private const val PAGE_LOAN_MATCH = "loan-match"
+    private const val PAGE_SAVINGS = "savings"
+    private const val PAGE_SAVINGS_DETAIL = "savings-detail"
+    private const val PAGE_SAVINGS_EDIT = "savings-edit"
     private const val TRASH_RETENTION_DAYS = 30L
     private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     private const val MAX_CATEGORY_BUDGETS = 30
     private const val MAX_CATEGORY_OPTIONS = 40
     private const val MAX_BUDGET_FORWARD_MONTHS = 36
+    private const val MAX_SAVINGS_POTS = 30
+    private const val MAX_POT_NAME_LENGTH = 40
+    private const val MAX_POT_EMOJI_LENGTH = 8
+    private const val MAX_SAVINGS_NOTE_LENGTH = 200
+    private const val SAVINGS_TRANSFER_PAGE_SIZE = 20
+    private const val DEFAULT_SAVINGS_EMOJI = "🐷"
+    private const val SAVINGS_SOURCE_MANUAL = "manual"
+    private const val SAVINGS_SOURCE_BUDGET_CLOSE = "budget_close"
+    private const val SAVINGS_SOURCE_SPEND_REDEEM = "spend_redeem"
+    private const val SAVINGS_SOURCE_AUTO = "auto"
+    private const val SAVINGS_SOURCE_ROUND_UP = "round_up"
+    private const val SAVINGS_DIRECTION_IN = "in"
+    private const val SAVINGS_DIRECTION_OUT = "out"
+    private const val SAVINGS_MODE_TO_POT = "to_pot"
+    private const val SAVINGS_MODE_CARRY_NEXT = "carry_next"
+    private const val SAVINGS_MODE_RESET = "reset"
+    private const val CARRY_DESTINATION_BUDGET = "budget"
+    private const val CARRY_DESTINATION_POT = "pot"
     private const val CARRY_OFF = "off"
     private const val CARRY_POSITIVE = "positive"
     private const val CARRY_BOTH = "both"
     private val CARRY_MODES = setOf(CARRY_OFF, CARRY_POSITIVE, CARRY_BOTH)
+    private val CARRY_DESTINATIONS = setOf(CARRY_DESTINATION_BUDGET, CARRY_DESTINATION_POT)
 
     const val ACTION_SAVE: String = "$PLUGIN_ID.save"
     const val ACTION_SEARCH: String = "$PLUGIN_ID.search"
@@ -149,6 +242,16 @@ object LedgerPlugin : PluginModule {
     const val ACTION_EDIT_CATEGORY: String = "$PLUGIN_ID.edit_category"
     const val ACTION_DELETE_CATEGORY: String = "$PLUGIN_ID.delete_category"
     const val ACTION_RESTORE_CATEGORY: String = "$PLUGIN_ID.restore_category"
+    const val ACTION_SAVE_POT: String = "$PLUGIN_ID.save_pot"
+    const val ACTION_ARCHIVE_POT: String = "$PLUGIN_ID.archive_pot"
+    const val ACTION_EDIT_CURRENT_POT: String = "$PLUGIN_ID.edit_pot"
+    const val ACTION_TRANSFER_SAVINGS: String = "$PLUGIN_ID.transfer_savings"
+    const val ACTION_DELETE_SAVINGS_TRANSFER: String = "$PLUGIN_ID.delete_savings_transfer"
+    const val ACTION_CLOSE_MONTH: String = "$PLUGIN_ID.close_month"
+    const val ACTION_SET_CARRY_DESTINATION: String = "$PLUGIN_ID.set_carry_destination"
+    const val ACTION_SPEND_REDEEM: String = "$PLUGIN_ID.spend_redeem"
+    const val ACTION_SET_ROUND_UP: String = "$PLUGIN_ID.set_round_up"
+    const val ACTION_SET_SALARY_AUTO: String = "$PLUGIN_ID.set_salary_auto"
 
     /** 常用分类的默认 Emoji；自定义分类可以覆盖。 */
     private val DEFAULT_CATEGORY_EMOJIS: Map<String, String> = linkedMapOf(
@@ -170,6 +273,11 @@ object LedgerPlugin : PluginModule {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    // Test clock; production uses system local date.
+    internal var todayProvider: () -> LocalDate = { LocalDate.now() }
+
+    private fun today(): LocalDate = todayProvider()
 
     override val actionHandlers: Map<String, PluginActionHandler> = mapOf(
         ACTION_SAVE to PluginActionHandler { context -> save(context) },
@@ -194,6 +302,20 @@ object LedgerPlugin : PluginModule {
         ACTION_EDIT_CATEGORY to PluginActionHandler { context -> editCategory(context) },
         ACTION_DELETE_CATEGORY to PluginActionHandler { context -> deleteCategory(context) },
         ACTION_RESTORE_CATEGORY to PluginActionHandler { context -> restoreCategory(context) },
+        ACTION_SAVE_POT to PluginActionHandler { context -> savePot(context) },
+        ACTION_ARCHIVE_POT to PluginActionHandler { context -> archivePot(context) },
+        ACTION_EDIT_CURRENT_POT to PluginActionHandler { context -> editCurrentPot(context) },
+        ACTION_TRANSFER_SAVINGS to PluginActionHandler { context -> transferSavings(context) },
+        ACTION_DELETE_SAVINGS_TRANSFER to PluginActionHandler { context ->
+            deleteSavingsTransfer(context)
+        },
+        ACTION_CLOSE_MONTH to PluginActionHandler { context -> closeMonth(context) },
+        ACTION_SET_CARRY_DESTINATION to PluginActionHandler { context ->
+            setCarryDestination(context)
+        },
+        ACTION_SPEND_REDEEM to PluginActionHandler { context -> spendRedeem(context) },
+        ACTION_SET_ROUND_UP to PluginActionHandler { context -> setRoundUp(context) },
+        ACTION_SET_SALARY_AUTO to PluginActionHandler { context -> setSalaryAuto(context) },
     )
 
     override val dataHandlers: Map<String, PluginPageDataHandler> = mapOf(
@@ -226,6 +348,12 @@ object LedgerPlugin : PluginModule {
         },
         dataSourceKey(PLUGIN_ID, SOURCE_LOAN_OPTIONS) to PluginPageDataHandler { context ->
             loadLoanOptions(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS) to PluginPageDataHandler { context ->
+            loadSavings(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS_DETAIL) to PluginPageDataHandler { context ->
+            loadSavingsDetail(context)
         },
     )
 
@@ -291,13 +419,25 @@ object LedgerPlugin : PluginModule {
                     counterparty = counterparty,
                     linkId = linkId,
                 )
-                storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+                storage.transaction {
+                    storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+                    maybeSalaryAutoSave(storage, entry, now)
+                }
             } else {
                 val existing = storage.get(COLLECTION, id)
                     ?: return PluginActionResult.Failure("记录不存在")
                 val previous = runCatching {
                     json.decodeFromString<LedgerEntry>(existing.payload)
                 }.getOrNull()
+                if (readSavingsTransfers(storage).any {
+                        it.linkedEntryId == id &&
+                            it.source == SAVINGS_SOURCE_SPEND_REDEEM
+                    }
+                ) {
+                    return PluginActionResult.Failure(
+                        "该支出与存钱罐核销关联，暂不支持编辑",
+                    )
+                }
                 val entry = LedgerEntry(
                     id = id,
                     amountMinor = amountMinor,
@@ -330,7 +470,7 @@ object LedgerPlugin : PluginModule {
                     mapOf(
                         "direction" to if (direction == "income") "收入" else "支出",
                         "category" to category,
-                        "date" to LocalDate.now().toString(),
+                        "date" to today().toString(),
                     ) + viewParams,
                 )
             } else {
@@ -569,6 +709,12 @@ object LedgerPlugin : PluginModule {
             ?: return PluginActionResult.Failure("记录不存在")
         val entry = runCatching { json.decodeFromString<LedgerEntry>(record.payload) }.getOrNull()
             ?: return PluginActionResult.Failure("记录数据损坏")
+        if (readSavingsTransfers(storage).any {
+                it.linkedEntryId == id && it.source == SAVINGS_SOURCE_SPEND_REDEEM
+            }
+        ) {
+            return PluginActionResult.Failure("该支出由存钱罐核销，请先在存钱罐中处理")
+        }
         val trash = LedgerTrashEntry(entry = entry, deletedAt = System.currentTimeMillis())
         val payload = json.encodeToString(trash)
         if (storage.get(TRASH_COLLECTION, id) == null) {
@@ -600,7 +746,7 @@ object LedgerPlugin : PluginModule {
         val now = System.currentTimeMillis()
         val duplicate = source.copy(
             id = UUID.randomUUID().toString(),
-            occurredOn = LocalDate.now().toString(),
+            occurredOn = today().toString(),
             createdAt = now,
             updatedAt = now,
         )
@@ -885,10 +1031,11 @@ object LedgerPlugin : PluginModule {
             .filter { it.direction == "expense" }
             .sumOf { it.amountMinor }
         val record = readBudgetRecord(storage)
+        val months = readSavingsMonths(storage)
         val month = YearMonth.from(anchor)
         val monthBudget = budgetForMonth(record, month)
         val carryMinor = if (record != null) {
-            budgetCarryMinor(entries, record, anchor)
+            budgetCarryMinor(entries, record, anchor, months)
         } else {
             0L
         }
@@ -902,7 +1049,7 @@ object LedgerPlugin : PluginModule {
             } else {
                 1f
             }
-            val today = LocalDate.now()
+            val today = today()
             val dailyAvailable = if (
                 mode == "month" && YearMonth.from(anchor) == YearMonth.from(today)
             ) {
@@ -946,6 +1093,7 @@ object LedgerPlugin : PluginModule {
 
         val carryMode = effectiveCarryMode(record)
         val items = buildList {
+            addAll(buildBudgetSavingsItems(storage, anchor, entries, record, months))
             add(
                 PluginDataItem(
                     id = "budget-carry",
@@ -1645,7 +1793,7 @@ object LedgerPlugin : PluginModule {
             put("loanKind", loan.loanKind)
             put("counterparty", loan.counterparty)
             put("linkId", loan.id)
-            put("date", LocalDate.now().toString())
+            put("date", today().toString())
             put("returnTo", "loans")
         }
 
@@ -1799,11 +1947,16 @@ object LedgerPlugin : PluginModule {
         entries: List<LedgerEntry>,
         budget: LedgerBudget,
         anchor: LocalDate,
+        months: List<SavingsMonth> = emptyList(),
     ): Long {
+        if (YearMonth.from(anchor) != YearMonth.from(today())) return 0L
+        val previousMonth = YearMonth.from(anchor).minusMonths(1)
+        // 已关闭月份以月结记录为准，不再受当前 carryMode 影响。
+        months.firstOrNull { it.month == previousMonth.toString() }?.let { close ->
+            return if (close.mode == SAVINGS_MODE_CARRY_NEXT) close.amountMinor else 0L
+        }
         val mode = effectiveCarryMode(budget)
         if (mode == CARRY_OFF) return 0L
-        if (YearMonth.from(anchor) != YearMonth.from(LocalDate.now())) return 0L
-        val previousMonth = YearMonth.from(anchor).minusMonths(1)
         val previousBudget = budgetForMonth(budget, previousMonth)
         if (previousBudget <= 0L) return 0L
         val previousExpense = entriesInPeriod(entries, "month", previousMonth.atDay(1))
@@ -1811,6 +1964,442 @@ object LedgerPlugin : PluginModule {
             .sumOf { it.amountMinor }
         val difference = previousBudget - previousExpense
         return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
+    }
+
+    /** 某月可用的 carryIn：已结算月份以 savings_months 为准，未结算月份按当前规则动态计算。 */
+    private fun closingCarryInMinor(
+        entries: List<LedgerEntry>,
+        budget: LedgerBudget,
+        month: YearMonth,
+        months: List<SavingsMonth>,
+    ): Long {
+        val previousMonth = month.minusMonths(1)
+        // 已关闭月份以月结记录为准，不再受当前 carryMode 影响。
+        months.firstOrNull { it.month == previousMonth.toString() }?.let { close ->
+            return if (close.mode == SAVINGS_MODE_CARRY_NEXT) close.amountMinor else 0L
+        }
+        val mode = effectiveCarryMode(budget)
+        if (mode == CARRY_OFF) return 0L
+        val previousBudget = budgetForMonth(budget, previousMonth)
+        if (previousBudget <= 0L) return 0L
+        val previousExpense = entriesInPeriod(entries, "month", previousMonth.atDay(1))
+            .filter { it.direction == "expense" }
+            .sumOf { it.amountMinor }
+        val difference = previousBudget - previousExpense
+        return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
+    }
+
+    private fun buildBudgetSavingsItems(
+        storage: PluginStorage,
+        anchor: LocalDate,
+        entries: List<LedgerEntry>,
+        record: LedgerBudget?,
+        months: List<SavingsMonth>,
+    ): List<PluginDataItem> {
+        if (record == null) return emptyList()
+        val currentMonth = YearMonth.from(today())
+        val isCurrentMonth = YearMonth.from(anchor) == currentMonth
+        val previousMonth = currentMonth.minusMonths(1)
+        val previousBudget = budgetForMonth(record, previousMonth)
+        val previousClose = months.firstOrNull { it.month == previousMonth.toString() }
+        val previousSurplus = if (previousBudget > 0L) {
+            previousBudget + closingCarryInMinor(entries, record, previousMonth, months) -
+                entriesInPeriod(entries, "month", previousMonth.atDay(1))
+                    .filter { it.direction == "expense" }
+                    .sumOf { it.amountMinor }
+        } else {
+            0L
+        }
+        val transfers = readSavingsTransfers(storage)
+        val pots = readSavingsPots(storage)
+        val carryPot = record.carryPotId
+            .takeIf { it.isNotBlank() }
+            ?.let { id -> pots.firstOrNull { it.id == id && !it.archived } }
+        val lastClose = months.maxByOrNull { it.month }
+        val lastCloseAdjustment = lastClose
+            ?.takeIf { it.mode == SAVINGS_MODE_TO_POT }
+            ?.let { close ->
+                val closeMonth = runCatching { YearMonth.parse(close.month) }.getOrNull()
+                    ?: return@let null
+                val recomputed = budgetForMonth(record, closeMonth) +
+                    closingCarryInMinor(entries, record, closeMonth, months) -
+                    entriesInPeriod(entries, "month", closeMonth.atDay(1))
+                        .filter { it.direction == "expense" }
+                        .sumOf { it.amountMinor }
+                val difference = recomputed - close.amountMinor
+                val adjusted = transfers.any { transfer ->
+                    transfer.source == SAVINGS_SOURCE_BUDGET_CLOSE &&
+                        transfer.note == "调整 ${close.month} 预算结余"
+                }
+                if (difference > 0L && !adjusted) difference else null
+            }
+        return buildList {
+            if (isCurrentMonth && previousBudget > 0L && previousClose == null) {
+                add(
+                    PluginDataItem(
+                        id = "budget-close",
+                        title = "上月预算结余",
+                        subtitle = buildString {
+                            append(previousMonth)
+                            append(" · 预算 ")
+                            append(formatMinor(previousBudget))
+                            append(" · 结余 ")
+                            append(formatSignedMinor(previousSurplus))
+                            if (previousSurplus > 0L && carryPot == null) {
+                                append(" · 请先选择存钱罐")
+                            }
+                        },
+                        trailing = formatSignedMinor(previousSurplus),
+                        leadingText = "🐷",
+                        groupTitle = "预算结转",
+                        badge = "待处理",
+                        tone = if (previousSurplus < 0L) {
+                            PluginDataTone.NEGATIVE
+                        } else {
+                            PluginDataTone.POSITIVE
+                        },
+                        actionsInMenu = true,
+                        actions = buildList {
+                            if (previousSurplus > 0L) {
+                                if (carryPot != null) {
+                                    add(
+                                        PluginDataAction(
+                                            label = "存入 ${carryPot.name}",
+                                            action = PluginAction.Host(
+                                                actionId = ACTION_CLOSE_MONTH,
+                                                params = mapOf(
+                                                    "month" to previousMonth.toString(),
+                                                    "mode" to SAVINGS_MODE_TO_POT,
+                                                    "potId" to carryPot.id,
+                                                ),
+                                            ),
+                                        ),
+                                    )
+                                } else {
+                                    add(
+                                        PluginDataAction(
+                                            label = "选择存钱罐",
+                                            action = PluginAction.Navigate(PAGE_SAVINGS),
+                                        ),
+                                    )
+                                }
+                                add(
+                                    PluginDataAction(
+                                        label = "结转下月",
+                                        action = PluginAction.Host(
+                                            actionId = ACTION_CLOSE_MONTH,
+                                            params = mapOf(
+                                                "month" to previousMonth.toString(),
+                                                "mode" to SAVINGS_MODE_CARRY_NEXT,
+                                            ),
+                                        ),
+                                    ),
+                                )
+                            } else {
+                                add(
+                                    PluginDataAction(
+                                        label = "完成结算",
+                                        action = PluginAction.Host(
+                                            actionId = ACTION_CLOSE_MONTH,
+                                            params = mapOf(
+                                                "month" to previousMonth.toString(),
+                                                "mode" to "auto",
+                                            ),
+                                        ),
+                                    ),
+                                )
+                            }
+                            add(
+                                PluginDataAction(
+                                    label = "清零",
+                                    action = PluginAction.Host(
+                                        actionId = ACTION_CLOSE_MONTH,
+                                        params = mapOf(
+                                            "month" to previousMonth.toString(),
+                                            "mode" to SAVINGS_MODE_RESET,
+                                        ),
+                                        confirm = PluginConfirmDialog(
+                                            title = "清零上月结余",
+                                            message = "清零后上月结余不会进入本月预算，也不存入存钱罐。",
+                                            confirmLabel = "清零",
+                                        ),
+                                    ),
+                                ),
+                            )
+                        },
+                    ),
+                )
+            }
+            if (lastCloseAdjustment != null && lastClose != null) {
+                add(
+                    PluginDataItem(
+                        id = "budget-close-adjust",
+                        title = "补记账差额",
+                        subtitle = "${lastClose.month} 结余增加 ${formatMinor(lastCloseAdjustment)}",
+                        trailing = "补存",
+                        leadingText = "➕",
+                        groupTitle = "预算结转",
+                        badge = "待处理",
+                        clickAction = PluginAction.Host(
+                            actionId = ACTION_CLOSE_MONTH,
+                            params = mapOf(
+                                "month" to lastClose.month,
+                                "mode" to "adjust",
+                            ),
+                        ),
+                    ),
+                )
+            }
+            add(
+                PluginDataItem(
+                    id = "budget-destination",
+                    title = "结余去向",
+                    subtitle = if (
+                        record.carryDestination == CARRY_DESTINATION_POT && carryPot != null
+                    ) {
+                        "存入 ${carryPot.name}"
+                    } else {
+                        "结转到下月预算"
+                    },
+                    trailing = if (
+                        record.carryDestination == CARRY_DESTINATION_POT && carryPot != null
+                    ) {
+                        carryPot.name
+                    } else {
+                        "下月预算"
+                    },
+                    leadingText = "🎯",
+                    groupTitle = "预算设置",
+                    actions = buildList {
+                        add(
+                            PluginDataAction(
+                                label = "结转到预算",
+                                action = PluginAction.Host(
+                                    actionId = ACTION_SET_CARRY_DESTINATION,
+                                    params = mapOf("destination" to CARRY_DESTINATION_BUDGET),
+                                ),
+                            ),
+                        )
+                        add(
+                            PluginDataAction(
+                                label = if (carryPot != null) {
+                                    "存入 ${carryPot.name}"
+                                } else {
+                                    "选择存钱罐"
+                                },
+                                action = if (carryPot != null) {
+                                    PluginAction.Host(
+                                        actionId = ACTION_SET_CARRY_DESTINATION,
+                                        params = mapOf(
+                                            "destination" to CARRY_DESTINATION_POT,
+                                            "potId" to carryPot.id,
+                                        ),
+                                    )
+                                } else {
+                                    PluginAction.Navigate(PAGE_SAVINGS)
+                                },
+                            ),
+                        )
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun closeMonth(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val month = runCatching { YearMonth.parse(params["month"]?.trim().orEmpty()) }
+            .getOrElse { return PluginActionResult.Failure("月份格式应为 YYYY-MM") }
+        val requestedMode = params["mode"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (requestedMode !in setOf(
+                "auto",
+                "adjust",
+                SAVINGS_MODE_TO_POT,
+                SAVINGS_MODE_CARRY_NEXT,
+                SAVINGS_MODE_RESET,
+            )
+        ) {
+            return PluginActionResult.Failure("结算方式不合法")
+        }
+        val now = System.currentTimeMillis()
+        val budget = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
+        val entries = readAllEntries(storage)
+        val months = readSavingsMonths(storage)
+        val pots = readSavingsPots(storage)
+        val transfers = readSavingsTransfers(storage)
+        val budgetMinor = budgetForMonth(budget, month)
+        val carryIn = closingCarryInMinor(entries, budget, month, months)
+        val monthEntries = entriesInPeriod(entries, "month", month.atDay(1))
+        val income = monthEntries.filter { it.direction == "income" }.sumOf { it.amountMinor }
+        val expense = monthEntries.filter { it.direction == "expense" }.sumOf { it.amountMinor }
+        val surplus = budgetMinor + carryIn - expense
+
+        if (requestedMode == "adjust") {
+            val close = months.firstOrNull {
+                it.month == month.toString() && it.mode == SAVINGS_MODE_TO_POT
+            } ?: return PluginActionResult.Failure("该月份没有可补存的存钱罐结算")
+            val difference = surplus - close.amountMinor
+            if (difference <= 0L) return PluginActionResult.Failure("没有需要补存的差额")
+            val note = "调整 ${close.month} 预算结余"
+            if (transfers.any { it.source == SAVINGS_SOURCE_BUDGET_CLOSE && it.note == note }) {
+                return PluginActionResult.Failure("该月份差额已补存")
+            }
+            val pot = pots.firstOrNull { it.id == close.potId && !it.archived }
+                ?: return PluginActionResult.Failure("接收存钱罐已归档或不存在")
+            val transfer = SavingsTransfer(
+                id = "st_${UUID.randomUUID()}",
+                potId = pot.id,
+                direction = SAVINGS_DIRECTION_IN,
+                amountMinor = difference,
+                occurredOn = today().toString(),
+                source = SAVINGS_SOURCE_BUDGET_CLOSE,
+                note = note,
+                createdAt = now,
+            )
+            return runCatching {
+                storage.transaction {
+                    storage.insert(
+                        SAVINGS_TRANSFER_COLLECTION,
+                        json.encodeToString(transfer),
+                        transfer.id,
+                    )
+                }
+                PluginActionResult.Refresh(
+                    message = "已补存 ${formatMinor(difference)}",
+                    sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+                )
+            }.getOrElse { error ->
+                PluginActionResult.Failure("补存失败：${error.message ?: "未知错误"}")
+            }
+        }
+
+        if (month >= YearMonth.from(today())) {
+            return PluginActionResult.Failure("只能结算已过去的月份")
+        }
+        if (months.any { it.month == month.toString() }) {
+            return PluginActionResult.Failure("该月份已结算")
+        }
+        if (budgetMinor <= 0L) {
+            return PluginActionResult.Failure("该月份没有设置预算")
+        }
+        val carryMode = effectiveCarryMode(budget)
+        val mode = when (requestedMode) {
+            "auto" -> if (carryMode == CARRY_BOTH || surplus > 0L) {
+                SAVINGS_MODE_CARRY_NEXT
+            } else {
+                SAVINGS_MODE_RESET
+            }
+
+            SAVINGS_MODE_TO_POT -> if (surplus > 0L) SAVINGS_MODE_TO_POT else SAVINGS_MODE_RESET
+            SAVINGS_MODE_CARRY_NEXT -> if (carryMode == CARRY_BOTH || surplus > 0L) {
+                SAVINGS_MODE_CARRY_NEXT
+            } else {
+                SAVINGS_MODE_RESET
+            }
+
+            else -> SAVINGS_MODE_RESET
+        }
+        val potId = if (mode == SAVINGS_MODE_TO_POT) {
+            val candidates = listOf(
+                budget.carryPotId,
+                params["potId"]?.trim().orEmpty(),
+            ).filter { it.isNotBlank() }
+            val pot = candidates.firstNotNullOfOrNull { id ->
+                pots.firstOrNull { it.id == id && !it.archived }
+            } ?: return PluginActionResult.Failure("请先在存钱罐列表设置默认接收罐")
+            pot.id
+        } else {
+            ""
+        }
+        val amount = when (mode) {
+            SAVINGS_MODE_TO_POT -> surplus
+            SAVINGS_MODE_CARRY_NEXT -> if (carryMode == CARRY_BOTH) {
+                surplus
+            } else {
+                surplus.coerceAtLeast(0L)
+            }
+
+            else -> 0L
+        }
+        val close = SavingsMonth(
+            id = month.toString(),
+            month = month.toString(),
+            mode = mode,
+            potId = potId,
+            amountMinor = amount,
+            snapshotBudgetMinor = budgetMinor,
+            snapshotCarryMinor = carryIn,
+            snapshotIncomeMinor = income,
+            snapshotExpenseMinor = expense,
+            closedAt = now,
+        )
+        return runCatching {
+            storage.transaction {
+                storage.insert(SAVINGS_MONTH_COLLECTION, json.encodeToString(close), close.id)
+                if (mode == SAVINGS_MODE_TO_POT) {
+                    val transfer = SavingsTransfer(
+                        id = "st_${UUID.randomUUID()}",
+                        potId = potId,
+                        direction = SAVINGS_DIRECTION_IN,
+                        amountMinor = surplus,
+                        occurredOn = today().toString(),
+                        source = SAVINGS_SOURCE_BUDGET_CLOSE,
+                        note = "${month} 预算结余转入",
+                        createdAt = now,
+                    )
+                    storage.insert(
+                        SAVINGS_TRANSFER_COLLECTION,
+                        json.encodeToString(transfer),
+                        transfer.id,
+                    )
+                }
+            }
+            PluginActionResult.Refresh(
+                message = when (mode) {
+                    SAVINGS_MODE_TO_POT -> "已将 ${formatMinor(surplus)} 存入存钱罐"
+                    SAVINGS_MODE_CARRY_NEXT -> "上月结余已结转到本月预算"
+                    else -> "已清零上月结余"
+                },
+                sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("结算失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun setCarryDestination(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val destination = params["destination"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (destination !in CARRY_DESTINATIONS) {
+            return PluginActionResult.Failure("结余去向不合法")
+        }
+        val now = System.currentTimeMillis()
+        val existing = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
+        val updated = if (destination == CARRY_DESTINATION_POT) {
+            val potId = params["potId"]?.trim().orEmpty()
+            val pot = readSavingsPots(storage).firstOrNull { it.id == potId && !it.archived }
+                ?: return PluginActionResult.Failure("请选择可用的存钱罐")
+            existing.copy(
+                carryDestination = CARRY_DESTINATION_POT,
+                carryPotId = pot.id,
+                updatedAt = now,
+            )
+        } else {
+            existing.copy(carryDestination = CARRY_DESTINATION_BUDGET, updatedAt = now)
+        }
+        return runCatching {
+            writeBudget(storage, updated)
+            PluginActionResult.Refresh(
+                message = "已更新结余去向",
+                sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("结余去向保存失败：${error.message ?: "未知错误"}")
+        }
     }
 
     private fun plainAmount(amountMinor: Long): String =
@@ -1891,7 +2480,12 @@ object LedgerPlugin : PluginModule {
                         .filter { it.direction == "expense" }
                         .sumOf { it.amountMinor }
                     val availableMinor = monthBudget +
-                        budgetCarryMinor(allEntries, budgetRecord, anchor)
+                        budgetCarryMinor(
+                            allEntries,
+                            budgetRecord,
+                            anchor,
+                            readSavingsMonths(storage),
+                        )
                     val remaining = availableMinor - monthExpense
                     val usedRatio = if (availableMinor > 0L) {
                         (monthExpense.toFloat() / availableMinor).coerceIn(0f, 1f)
@@ -2068,7 +2662,7 @@ object LedgerPlugin : PluginModule {
         }
 
     private fun parseAnchor(raw: String?): LocalDate =
-        raw?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        raw?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today()
 
     private fun toDataItem(
         entry: LedgerEntry,
@@ -2167,6 +2761,868 @@ object LedgerPlugin : PluginModule {
         return symbol + BigDecimal.valueOf(amountMinor, 2)
             .setScale(2)
             .toPlainString()
+    }
+
+    // ---- 存钱罐：阶段 2（手动存取、列表、详情） ----
+
+    private fun readSavingsPots(storage: PluginStorage): List<SavingsPot> =
+        storage.readAllRecords(SAVINGS_POT_COLLECTION).mapNotNull { record ->
+            runCatching { json.decodeFromString<SavingsPot>(record.payload) }.getOrNull()
+        }
+
+    private fun readSavingsTransfers(storage: PluginStorage): List<SavingsTransfer> =
+        storage.readAllRecords(SAVINGS_TRANSFER_COLLECTION).mapNotNull { record ->
+            runCatching { json.decodeFromString<SavingsTransfer>(record.payload) }.getOrNull()
+        }
+
+    private fun readSavingsMonths(storage: PluginStorage): List<SavingsMonth> =
+        storage.readAllRecords(SAVINGS_MONTH_COLLECTION).mapNotNull { record ->
+            runCatching { json.decodeFromString<SavingsMonth>(record.payload) }.getOrNull()
+        }
+
+    private fun savingsBalanceMinor(
+        transfers: List<SavingsTransfer>,
+        potId: String,
+    ): Long = transfers
+        .filter { it.potId == potId }
+        .sumOf { if (it.direction == SAVINGS_DIRECTION_IN) it.amountMinor else -it.amountMinor }
+
+    private fun savingsTotalMinor(transfers: List<SavingsTransfer>): Long = transfers.sumOf {
+        if (it.direction == SAVINGS_DIRECTION_IN) it.amountMinor else -it.amountMinor
+    }
+
+    private fun netCashflowMinor(entries: List<LedgerEntry>): Long =
+        entries.sumOf { if (it.direction == "income") it.amountMinor else -it.amountMinor }
+
+    private fun potParams(pot: SavingsPot): Map<String, String> = buildMap {
+        put("id", pot.id)
+        put("name", pot.name)
+        put("emoji", pot.emoji)
+        if (pot.targetMinor > 0L) put("target", plainAmount(pot.targetMinor))
+        if (pot.deadline.isNotBlank()) put("deadline", pot.deadline)
+        if (pot.monthlyPlanMinor > 0L) put("monthlyPlan", plainAmount(pot.monthlyPlanMinor))
+        if (pot.autoSaveDay > 0) put("autoSaveDay", pot.autoSaveDay.toString())
+    }
+
+    private fun parseOptionalAmount(raw: String?, label: String): Long {
+        val input = raw?.trim().orEmpty()
+        if (input.isEmpty()) return 0L
+        val amount = try {
+            BigDecimal(input)
+        } catch (error: NumberFormatException) {
+            throw IllegalArgumentException("$label 格式不正确", error)
+        }
+        require(amount >= BigDecimal.ZERO) { "$label 不能为负数" }
+        val minor = try {
+            amount.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).longValueExact()
+        } catch (error: ArithmeticException) {
+            throw IllegalArgumentException("$label 最多保留两位小数，且不能超过上限", error)
+        }
+        require(minor <= MAX_AMOUNT_MINOR) { "$label 超出支持范围" }
+        return minor
+    }
+
+    private fun requiredMonthlyMinor(pot: SavingsPot, balanceMinor: Long): Long? {
+        if (pot.targetMinor <= 0L || pot.deadline.isBlank()) return null
+        val deadline = runCatching { LocalDate.parse(pot.deadline) }.getOrNull() ?: return null
+        val today = today()
+        if (deadline.isBefore(today)) return null
+        val months = java.time.temporal.ChronoUnit.MONTHS
+            .between(YearMonth.from(today), YearMonth.from(deadline))
+            .toInt()
+            .coerceAtLeast(1)
+        val remaining = (pot.targetMinor - balanceMinor).coerceAtLeast(0L)
+        return (remaining + months - 1) / months
+    }
+
+    private fun savingsSourceLabel(source: String): String = when (source) {
+        SAVINGS_SOURCE_BUDGET_CLOSE -> "预算结余"
+        SAVINGS_SOURCE_SPEND_REDEEM -> "核销支出"
+        SAVINGS_SOURCE_AUTO -> "自动存入"
+        SAVINGS_SOURCE_ROUND_UP -> "零钱攒入"
+        else -> "手动"
+    }
+
+    private fun loadSavings(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return PluginDataResult(
+                emptyTitle = "无法加载",
+                emptyMessage = "插件未获得私有存储授权",
+                isError = true,
+            )
+        applySavingsAutomation(storage)
+        val pots = readSavingsPots(storage).sortedWith(
+            compareBy<SavingsPot> { it.archived }.thenByDescending { it.updatedAt },
+        )
+        val transfers = readSavingsTransfers(storage)
+        val budget = readBudgetRecord(storage)
+        val defaultPotId = budget?.carryPotId.orEmpty()
+        val roundUpEnabled = budget?.roundUpEnabled == true
+        val roundUpPot = (budget?.roundUpPotId?.takeIf { it.isNotBlank() }
+            ?: defaultPotId.takeIf { it.isNotBlank() })
+            ?.let { id -> pots.firstOrNull { it.id == id && !it.archived } }
+        val salaryEnabled = budget?.salaryAutoEnabled == true
+        val salaryPot = (budget?.salaryPotId?.takeIf { it.isNotBlank() }
+            ?: defaultPotId.takeIf { it.isNotBlank() })
+            ?.let { id -> pots.firstOrNull { it.id == id && !it.archived } }
+        val active = pots.filter { !it.archived }
+        val totalSaved = savingsTotalMinor(transfers)
+        val available = netCashflowMinor(readAllEntries(storage)) - totalSaved
+        val monthlyPlan = active.sumOf { it.monthlyPlanMinor }
+        val achieved = active.count { pot ->
+            pot.targetMinor > 0L && savingsBalanceMinor(transfers, pot.id) >= pot.targetMinor
+        }
+        val items = pots.take(PluginDataLimits.MAX_ITEMS).map { pot ->
+            val balance = savingsBalanceMinor(transfers, pot.id)
+            val progress = pot.targetMinor.takeIf { it > 0L }?.let {
+                (balance.toFloat() / it.toFloat()).coerceIn(0f, 1f)
+            }
+            val subtitle = buildList {
+                if (pot.archived) add("已归档")
+                if (pot.targetMinor > 0L) {
+                    add("目标 ${formatMinor(pot.targetMinor)}")
+                } else {
+                    add("自由罐")
+                }
+                if (pot.deadline.isNotBlank()) add("截止 ${pot.deadline}")
+                if (pot.monthlyPlanMinor > 0L) add("每月 ${formatMinor(pot.monthlyPlanMinor)}")
+                if (pot.autoSaveDay > 0) add("每月 ${pot.autoSaveDay} 日自动存入")
+                if (!pot.archived && pot.id == defaultPotId) add("默认接收罐")
+            }.joinToString(" · ")
+            PluginDataItem(
+                id = pot.id,
+                title = "${pot.emoji} ${pot.name}",
+                subtitle = subtitle,
+                trailing = formatSignedMinor(balance),
+                leadingText = pot.emoji,
+                badge = when {
+                    pot.archived -> "已归档"
+                    pot.targetMinor > 0L && balance >= pot.targetMinor -> "已达成"
+                    else -> ""
+                },
+                progress = progress,
+                progressLabel = if (pot.targetMinor > 0L) {
+                    "${formatMinor(balance.coerceAtLeast(0L))} / ${formatMinor(pot.targetMinor)}"
+                } else {
+                    "自由罐"
+                },
+                tone = if (balance < 0L) PluginDataTone.NEGATIVE else PluginDataTone.NEUTRAL,
+                clickAction = PluginAction.Navigate(
+                    PAGE_SAVINGS_DETAIL,
+                    mapOf("potId" to pot.id),
+                ),
+                actionsInMenu = true,
+                actions = listOf(
+                    PluginDataAction(
+                        label = "编辑",
+                        action = PluginAction.Navigate(PAGE_SAVINGS_EDIT, potParams(pot)),
+                    ),
+                    PluginDataAction(
+                        label = if (pot.archived) "恢复" else "归档",
+                        action = PluginAction.Host(
+                            actionId = ACTION_ARCHIVE_POT,
+                            params = mapOf(
+                                "id" to pot.id,
+                                "archived" to (!pot.archived).toString(),
+                            ),
+                            confirm = PluginConfirmDialog(
+                                title = if (pot.archived) "恢复存钱罐" else "归档存钱罐",
+                                message = if (pot.archived) {
+                                    "恢复「${pot.name}」后会重新出现在存钱罐列表。"
+                                } else {
+                                    "归档「${pot.name}」后不再显示在默认列表，流水与余额保留。"
+                                },
+                                confirmLabel = if (pot.archived) "恢复" else "归档",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        } + PluginDataItem(
+            id = "savings-round-up",
+            title = "零钱攒入",
+            subtitle = if (roundUpEnabled) {
+                "每天支出向上取整，月末存入 ${roundUpPot?.name ?: "默认接收罐"}"
+            } else {
+                "按日累计，月末汇总存入默认接收罐"
+            },
+            trailing = if (roundUpEnabled) "已开启" else "已关闭",
+            leadingText = "🪙",
+            groupTitle = "自动化",
+            badge = if (roundUpEnabled) "已开启" else "",
+            clickAction = if (roundUpPot != null) {
+                PluginAction.Host(
+                    actionId = ACTION_SET_ROUND_UP,
+                    params = mapOf(
+                        "enabled" to (!roundUpEnabled).toString(),
+                        "potId" to roundUpPot.id,
+                    ),
+                )
+            } else {
+                null
+            },
+        ) + PluginDataItem(
+            id = "savings-salary-auto",
+            title = "工资日转入",
+            subtitle = if (salaryEnabled) {
+                "工资收入入账时存入 ${salaryPot?.name ?: "默认接收罐"} 的每月计划"
+            } else {
+                "工资收入入账时自动存入默认接收罐"
+            },
+            trailing = if (salaryEnabled) "已开启" else "已关闭",
+            leadingText = "💼",
+            groupTitle = "自动化",
+            badge = if (salaryEnabled) "已开启" else "",
+            clickAction = if (salaryPot != null) {
+                PluginAction.Host(
+                    actionId = ACTION_SET_SALARY_AUTO,
+                    params = mapOf(
+                        "enabled" to (!salaryEnabled).toString(),
+                        "potId" to salaryPot.id,
+                    ),
+                )
+            } else {
+                null
+            },
+        )
+        return PluginDataResult(
+            items = items,
+            metrics = listOf(
+                PluginMetric(
+                    label = "已存总额",
+                    value = formatMinor(totalSaved),
+                    tone = PluginDataTone.POSITIVE,
+                ),
+                PluginMetric(
+                    label = "可用余额",
+                    value = formatSignedMinor(available),
+                    tone = if (available < 0L) PluginDataTone.NEGATIVE else PluginDataTone.NEUTRAL,
+                ),
+                PluginMetric(label = "每月计划", value = formatMinor(monthlyPlan)),
+                PluginMetric(label = "进行中", value = "${active.size} 个"),
+                PluginMetric(label = "已达成", value = "$achieved 个"),
+            ),
+            emptyTitle = "还没有存钱罐",
+            emptyMessage = "新建一个存钱罐，把预算结余或闲置资金存起来。",
+        )
+    }
+
+    private fun loadSavingsDetail(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return PluginDataResult(
+                emptyTitle = "无法加载",
+                emptyMessage = "插件未获得私有存储授权",
+                isError = true,
+            )
+        applySavingsAutomation(storage)
+        val potId = context.request.params["potId"]?.trim().orEmpty()
+        if (potId.isBlank()) {
+            return PluginDataResult(
+                emptyTitle = "缺少存钱罐",
+                emptyMessage = "请返回列表重新选择存钱罐。",
+                isError = true,
+            )
+        }
+        val pot = readSavingsPots(storage).firstOrNull { it.id == potId }
+            ?: return PluginDataResult(
+                emptyTitle = "存钱罐不存在",
+                emptyMessage = "该存钱罐可能已被删除。",
+                isError = true,
+            )
+        val transfers = readSavingsTransfers(storage)
+            .filter { it.potId == potId }
+            .sortedWith(
+                compareByDescending<SavingsTransfer> { it.occurredOn }
+                    .thenByDescending { it.createdAt },
+            )
+        val balance = savingsBalanceMinor(transfers, potId)
+        val progress = pot.targetMinor.takeIf { it > 0L }?.let {
+            (balance.toFloat() / it.toFloat()).coerceIn(0f, 1f)
+        }
+        val required = requiredMonthlyMinor(pot, balance)
+        val offset = context.request.offset.coerceAtLeast(0)
+        val items = transfers.drop(offset).take(SAVINGS_TRANSFER_PAGE_SIZE).map { transfer ->
+            val incoming = transfer.direction == SAVINGS_DIRECTION_IN
+            PluginDataItem(
+                id = transfer.id,
+                title = if (incoming) "存入" else "取出",
+                subtitle = buildString {
+                    append(transfer.occurredOn)
+                    if (transfer.source != SAVINGS_SOURCE_MANUAL) {
+                        append(" · ")
+                        append(savingsSourceLabel(transfer.source))
+                    }
+                    if (transfer.note.isNotBlank()) {
+                        append(" · ")
+                        append(transfer.note)
+                    }
+                },
+                trailing = (if (incoming) "+" else "-") + formatMinor(transfer.amountMinor),
+                leadingText = if (incoming) "⬇️" else "⬆️",
+                tone = if (incoming) PluginDataTone.POSITIVE else PluginDataTone.NEGATIVE,
+                actionsInMenu = transfer.source == SAVINGS_SOURCE_MANUAL,
+                actions = if (transfer.source == SAVINGS_SOURCE_MANUAL) {
+                    listOf(
+                        PluginDataAction(
+                            label = "删除",
+                            action = PluginAction.Host(
+                                actionId = ACTION_DELETE_SAVINGS_TRANSFER,
+                                params = mapOf("id" to transfer.id),
+                                confirm = PluginConfirmDialog(
+                                    title = "删除流水",
+                                    message = "删除后存钱罐余额会相应调整，且无法恢复。",
+                                    confirmLabel = "删除",
+                                ),
+                            ),
+                        ),
+                    )
+                } else {
+                    emptyList()
+                },
+            )
+        }
+        return PluginDataResult(
+            items = items,
+            metrics = listOf(
+                PluginMetric(
+                    label = "当前余额",
+                    value = formatSignedMinor(balance),
+                    tone = if (balance < 0L) PluginDataTone.NEGATIVE else PluginDataTone.POSITIVE,
+                ),
+                PluginMetric(
+                    label = "目标金额",
+                    value = if (pot.targetMinor > 0L) formatMinor(pot.targetMinor) else "自由罐",
+                ),
+                PluginMetric(
+                    label = "完成进度",
+                    value = progress?.let { "${(it * 100).toInt()}%" } ?: "—",
+                    ratio = progress,
+                ),
+                PluginMetric(
+                    label = "每月建议",
+                    value = required?.let { formatMinor(it) }
+                        ?: if (pot.deadline.isNotBlank()) "已到期" else "—",
+                ),
+                PluginMetric(
+                    label = "目标日期",
+                    value = pot.deadline.ifBlank { "未设置" },
+                ),
+            ),
+            emptyTitle = "暂无流水",
+            emptyMessage = "存入第一笔钱，开始记录这个目标。",
+        )
+    }
+
+    private fun savePot(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val id = params["id"]?.trim().orEmpty()
+        val name = params["name"]?.trim().orEmpty()
+        if (name.isBlank()) return PluginActionResult.Failure("存钱罐名称不能为空")
+        if (name.length > MAX_POT_NAME_LENGTH) {
+            return PluginActionResult.Failure("存钱罐名称最多 $MAX_POT_NAME_LENGTH 个字")
+        }
+        val existing = readSavingsPots(storage).firstOrNull { it.id == id }
+        val emoji = params["emoji"]?.trim().orEmpty()
+            .ifBlank { existing?.emoji ?: DEFAULT_SAVINGS_EMOJI }
+        if (emoji.length > MAX_POT_EMOJI_LENGTH) {
+            return PluginActionResult.Failure("存钱罐图标不合法")
+        }
+        val targetMinor = runCatching { parseOptionalAmount(params["target"], "目标金额") }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "目标金额不合法") }
+        val monthlyPlanMinor = runCatching {
+            parseOptionalAmount(params["monthlyPlan"], "每月计划")
+        }.getOrElse { return PluginActionResult.Failure(it.message ?: "每月计划不合法") }
+        val deadline = params["deadline"]?.trim().orEmpty().let { raw ->
+            if (raw.isBlank()) {
+                ""
+            } else {
+                runCatching { parseDate(raw) }
+                    .getOrElse { return PluginActionResult.Failure(it.message ?: "目标日期不合法") }
+            }
+        }
+        val autoSaveDay = params["autoSaveDay"]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            raw.toIntOrNull()?.takeIf { it in 0..28 }
+                ?: return PluginActionResult.Failure("自动存入日需在 0 到 28 之间，0 表示关闭")
+        } ?: 0
+        val now = System.currentTimeMillis()
+        if (id.isNotBlank() && existing == null) {
+            return PluginActionResult.Failure("存钱罐不存在")
+        }
+        if (existing == null &&
+            readSavingsPots(storage).count { !it.archived } >= MAX_SAVINGS_POTS
+        ) {
+            return PluginActionResult.Failure("最多只能创建 $MAX_SAVINGS_POTS 个存钱罐")
+        }
+        val pot = if (existing == null) {
+            SavingsPot(
+                id = "pot_${UUID.randomUUID()}",
+                name = name,
+                emoji = emoji,
+                targetMinor = targetMinor,
+                deadline = deadline,
+                monthlyPlanMinor = monthlyPlanMinor,
+                autoSaveDay = autoSaveDay,
+                createdAt = now,
+                updatedAt = now,
+            )
+        } else {
+            existing.copy(
+                name = name,
+                emoji = emoji,
+                targetMinor = targetMinor,
+                deadline = deadline,
+                monthlyPlanMinor = monthlyPlanMinor,
+                autoSaveDay = autoSaveDay,
+                updatedAt = now,
+            )
+        }
+        return runCatching {
+            storage.transaction {
+                if (existing == null) {
+                    storage.insert(SAVINGS_POT_COLLECTION, json.encodeToString(pot), pot.id)
+                } else {
+                    storage.update(SAVINGS_POT_COLLECTION, pot.id, json.encodeToString(pot))
+                }
+            }
+            PluginActionResult.Navigate(
+                PAGE_SAVINGS_DETAIL,
+                mapOf("potId" to pot.id),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("存钱罐保存失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun archivePot(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["id"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少存钱罐 ID")
+        val pot = readSavingsPots(storage).firstOrNull { it.id == id }
+            ?: return PluginActionResult.Failure("存钱罐不存在")
+        val archived = context.request.params["archived"]
+            ?.trim()
+            ?.toBooleanStrictOrNull()
+            ?: !pot.archived
+        return runCatching {
+            storage.update(
+                SAVINGS_POT_COLLECTION,
+                id,
+                json.encodeToString(pot.copy(archived = archived, updatedAt = System.currentTimeMillis())),
+            )
+            PluginActionResult.Refresh(
+                message = if (archived) "已归档存钱罐" else "已恢复存钱罐",
+                sourceIds = listOf(SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("存钱罐状态更新失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun editCurrentPot(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["potId"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少存钱罐 ID")
+        val pot = readSavingsPots(storage).firstOrNull { it.id == id }
+            ?: return PluginActionResult.Failure("存钱罐不存在")
+        return PluginActionResult.Navigate(PAGE_SAVINGS_EDIT, potParams(pot))
+    }
+
+    private fun transferSavings(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val potId = params["potId"]?.trim().orEmpty()
+        if (potId.isBlank()) return PluginActionResult.Failure("缺少存钱罐 ID")
+        val pot = readSavingsPots(storage).firstOrNull { it.id == potId }
+            ?: return PluginActionResult.Failure("存钱罐不存在")
+        if (pot.archived) return PluginActionResult.Failure("请先恢复该存钱罐")
+        val direction = when (params["direction"]?.trim()?.lowercase(Locale.ROOT)) {
+            SAVINGS_DIRECTION_IN, "存入" -> SAVINGS_DIRECTION_IN
+            SAVINGS_DIRECTION_OUT, "取出" -> SAVINGS_DIRECTION_OUT
+            else -> return PluginActionResult.Failure("资金方向不合法")
+        }
+        val amountMinor = runCatching { parseAmount(params["amount"]) }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "金额不合法") }
+        val occurredOn = runCatching {
+            params["date"]?.trim()?.takeIf { it.isNotBlank() }?.let(::parseDate)
+                ?: today().toString()
+        }.getOrElse { return PluginActionResult.Failure(it.message ?: "日期不合法") }
+        val note = params["note"]?.trim().orEmpty()
+        if (note.length > MAX_SAVINGS_NOTE_LENGTH) {
+            return PluginActionResult.Failure("备注最多 $MAX_SAVINGS_NOTE_LENGTH 个字")
+        }
+        if (direction == SAVINGS_DIRECTION_OUT) {
+            val balance = savingsBalanceMinor(readSavingsTransfers(storage), potId)
+            if (amountMinor > balance) {
+                return PluginActionResult.Failure("取出金额不能超过当前余额")
+            }
+        }
+        val transfer = SavingsTransfer(
+            id = "st_${UUID.randomUUID()}",
+            potId = potId,
+            direction = direction,
+            amountMinor = amountMinor,
+            occurredOn = occurredOn,
+            source = SAVINGS_SOURCE_MANUAL,
+            note = note,
+            createdAt = System.currentTimeMillis(),
+        )
+        return runCatching {
+            storage.transaction {
+                storage.insert(
+                    SAVINGS_TRANSFER_COLLECTION,
+                    json.encodeToString(transfer),
+                    transfer.id,
+                )
+            }
+            PluginActionResult.Refresh(
+                message = if (direction == SAVINGS_DIRECTION_IN) {
+                    "已存入 ${formatMinor(amountMinor)}"
+                } else {
+                    "已取出 ${formatMinor(amountMinor)}"
+                },
+                clearInputIds = listOf("amount", "note"),
+                sourceIds = listOf(SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("存取失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun deleteSavingsTransfer(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["id"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少流水 ID")
+        val record = storage.get(SAVINGS_TRANSFER_COLLECTION, id)
+            ?: return PluginActionResult.Failure("流水不存在")
+        val transfer = runCatching {
+            json.decodeFromString<SavingsTransfer>(record.payload)
+        }.getOrNull() ?: return PluginActionResult.Failure("流水数据损坏")
+        if (transfer.source != SAVINGS_SOURCE_MANUAL) {
+            return PluginActionResult.Failure("只能删除手动存取流水")
+        }
+        if (transfer.direction == SAVINGS_DIRECTION_IN) {
+            val balance = savingsBalanceMinor(readSavingsTransfers(storage), transfer.potId)
+            if (transfer.amountMinor > balance) {
+                return PluginActionResult.Failure("当前余额不足以删除这笔存入记录")
+            }
+        }
+        return runCatching {
+            storage.transaction {
+                storage.delete(SAVINGS_TRANSFER_COLLECTION, id)
+            }
+            PluginActionResult.Refresh(
+                message = "已删除流水",
+                sourceIds = listOf(SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("删除流水失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun roundUpAmountMinor(entries: List<LedgerEntry>, month: YearMonth): Long {
+        val dailyExpenses = entries
+            .filter { it.direction == "expense" }
+            .filter { entry ->
+                runCatching {
+                    YearMonth.from(LocalDate.parse(entry.occurredOn)) == month
+                }.getOrDefault(false)
+            }
+            .groupBy { it.occurredOn }
+            .mapValues { (_, items) -> items.sumOf { it.amountMinor } }
+        return dailyExpenses.values.sumOf { total ->
+            val remainder = total % 100L
+            if (remainder == 0L) 0L else 100L - remainder
+        }
+    }
+
+    /**
+     * 打开存钱罐页面时执行一次懒自动化：
+     * - 到自动存入日的存钱罐各存入一次（按月幂等）；
+     * - 开启零钱攒入时，为上一个自然月生成一条汇总流入。
+     */
+    private fun applySavingsAutomation(storage: PluginStorage) {
+        val today = today()
+        val currentMonth = YearMonth.from(today)
+        val budget = readBudgetRecord(storage)
+        val pots = readSavingsPots(storage)
+        if (pots.isEmpty()) return
+        val entries = readAllEntries(storage)
+        val existing = readSavingsTransfers(storage).toMutableList()
+        var available = netCashflowMinor(entries) - savingsTotalMinor(existing)
+        val now = System.currentTimeMillis()
+        val pending = mutableListOf<SavingsTransfer>()
+
+        pots.filter { !it.archived && it.autoSaveDay > 0 && it.monthlyPlanMinor > 0L }
+            .forEach { pot ->
+                if (today.dayOfMonth >= pot.autoSaveDay) {
+                    val note = "自动存入 $currentMonth"
+                    val exists = existing.any {
+                        it.potId == pot.id && it.source == SAVINGS_SOURCE_AUTO && it.note == note
+                    }
+                    if (!exists && available >= pot.monthlyPlanMinor) {
+                        pending += SavingsTransfer(
+                            id = "st_${UUID.randomUUID()}",
+                            potId = pot.id,
+                            direction = SAVINGS_DIRECTION_IN,
+                            amountMinor = pot.monthlyPlanMinor,
+                            occurredOn = today.toString(),
+                            source = SAVINGS_SOURCE_AUTO,
+                            note = note,
+                            createdAt = now,
+                        )
+                        available -= pot.monthlyPlanMinor
+                    }
+                }
+            }
+
+        if (budget?.roundUpEnabled == true) {
+            val previousMonth = currentMonth.minusMonths(1)
+            val potId = budget.roundUpPotId.ifBlank { budget.carryPotId }
+            val pot = pots.firstOrNull { it.id == potId && !it.archived }
+            if (pot != null) {
+                val note = "零钱攒入 $previousMonth"
+                val exists = existing.any {
+                    it.potId == pot.id && it.source == SAVINGS_SOURCE_ROUND_UP && it.note == note
+                }
+                if (!exists) {
+                    val amount = roundUpAmountMinor(entries, previousMonth)
+                    if (amount > 0L && available >= amount) {
+                        pending += SavingsTransfer(
+                            id = "st_${UUID.randomUUID()}",
+                            potId = pot.id,
+                            direction = SAVINGS_DIRECTION_IN,
+                            amountMinor = amount,
+                            occurredOn = previousMonth.atEndOfMonth().toString(),
+                            source = SAVINGS_SOURCE_ROUND_UP,
+                            note = note,
+                            createdAt = now,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (pending.isEmpty()) return
+        runCatching {
+            storage.transaction {
+                pending.forEach { transfer ->
+                    storage.insert(
+                        SAVINGS_TRANSFER_COLLECTION,
+                        json.encodeToString(transfer),
+                        transfer.id,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun spendRedeem(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val potId = params["potId"]?.trim().orEmpty()
+        if (potId.isBlank()) return PluginActionResult.Failure("缺少存钱罐 ID")
+        val pot = readSavingsPots(storage).firstOrNull { it.id == potId }
+            ?: return PluginActionResult.Failure("存钱罐不存在")
+        if (pot.archived) return PluginActionResult.Failure("请先恢复该存钱罐")
+        val amountMinor = runCatching { parseAmount(params["amount"]) }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "金额不合法") }
+        val category = params["category"]?.trim().orEmpty().ifBlank { "其他" }
+        if (category.length > 40) return PluginActionResult.Failure("分类最多 40 个字")
+        val occurredOn = runCatching {
+            params["date"]?.trim()?.takeIf { it.isNotBlank() }?.let(::parseDate)
+                ?: today().toString()
+        }.getOrElse { return PluginActionResult.Failure(it.message ?: "日期不合法") }
+        val note = params["note"]?.trim().orEmpty()
+        if (note.length > MAX_SAVINGS_NOTE_LENGTH) {
+            return PluginActionResult.Failure("备注最多 $MAX_SAVINGS_NOTE_LENGTH 个字")
+        }
+        val requestId = params["requestId"]?.trim().orEmpty()
+        val transfers = readSavingsTransfers(storage)
+        if (requestId.isNotBlank() &&
+            transfers.any { it.requestId == requestId && it.source == SAVINGS_SOURCE_SPEND_REDEEM }
+        ) {
+            return PluginActionResult.Refresh(
+                message = "该核销请求已处理",
+                sourceIds = listOf(SOURCE_ENTRIES, SOURCE_SUMMARY, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+            )
+        }
+        val balance = savingsBalanceMinor(transfers, potId)
+        if (amountMinor > balance) {
+            return PluginActionResult.Failure("存款余额不足，当前可用 ${formatMinor(balance)}")
+        }
+        val now = System.currentTimeMillis()
+        val entry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            amountMinor = amountMinor,
+            direction = "expense",
+            category = category,
+            occurredOn = occurredOn,
+            note = note,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val transfer = SavingsTransfer(
+            id = "st_${UUID.randomUUID()}",
+            potId = potId,
+            direction = SAVINGS_DIRECTION_OUT,
+            amountMinor = amountMinor,
+            occurredOn = occurredOn,
+            source = SAVINGS_SOURCE_SPEND_REDEEM,
+            linkedEntryId = entry.id,
+            note = note,
+            createdAt = now,
+            requestId = requestId,
+        )
+        return runCatching {
+            storage.transaction {
+                storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+                storage.insert(
+                    SAVINGS_TRANSFER_COLLECTION,
+                    json.encodeToString(transfer),
+                    transfer.id,
+                )
+            }
+            runCatching { rememberCategory(storage, category, "") }
+            PluginActionResult.Refresh(
+                message = "已使用存款记一笔支出 ${formatMinor(amountMinor)}",
+                clearInputIds = listOf("amount", "category", "note"),
+                sourceIds = listOf(
+                    SOURCE_ENTRIES,
+                    SOURCE_SUMMARY,
+                    SOURCE_BUDGET,
+                    SOURCE_SAVINGS,
+                    SOURCE_SAVINGS_DETAIL,
+                ),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("使用存款失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun setRoundUp(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val enabled = params["enabled"]?.trim()?.toBooleanStrictOrNull()
+            ?: return PluginActionResult.Failure("缺少零钱攒入开关")
+        val now = System.currentTimeMillis()
+        val budget = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
+        if (enabled) {
+            val potId = params["potId"]?.trim().orEmpty().ifBlank {
+                budget.roundUpPotId.ifBlank { budget.carryPotId }
+            }
+            val pot = readSavingsPots(storage).firstOrNull { it.id == potId && !it.archived }
+                ?: return PluginActionResult.Failure("请先设置默认接收罐")
+            return runCatching {
+                writeBudget(
+                    storage,
+                    budget.copy(
+                        roundUpEnabled = true,
+                        roundUpPotId = pot.id,
+                        updatedAt = now,
+                    ),
+                )
+                PluginActionResult.Refresh(
+                    message = "已开启零钱攒入：${pot.name}",
+                    sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS),
+                )
+            }.getOrElse { error ->
+                PluginActionResult.Failure("零钱攒入设置失败：${error.message ?: "未知错误"}")
+            }
+        }
+        return runCatching {
+            writeBudget(storage, budget.copy(roundUpEnabled = false, updatedAt = now))
+            PluginActionResult.Refresh(
+                message = "已关闭零钱攒入",
+                sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("零钱攒入设置失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun maybeSalaryAutoSave(
+        storage: PluginStorage,
+        entry: LedgerEntry,
+        now: Long,
+    ) {
+        if (entry.direction != "income" || !entry.category.contains("工资")) return
+        val budget = readBudgetRecord(storage) ?: return
+        if (!budget.salaryAutoEnabled) return
+        val potId = budget.salaryPotId.ifBlank { budget.carryPotId }
+        val pot = readSavingsPots(storage).firstOrNull { it.id == potId && !it.archived }
+            ?: return
+        if (pot.monthlyPlanMinor <= 0L) return
+        val transfers = readSavingsTransfers(storage)
+        if (transfers.any {
+                it.linkedEntryId == entry.id && it.source == SAVINGS_SOURCE_AUTO
+            }
+        ) {
+            return
+        }
+        val available = netCashflowMinor(readAllEntries(storage)) - savingsTotalMinor(transfers)
+        if (available < pot.monthlyPlanMinor) return
+        val transfer = SavingsTransfer(
+            id = "st_${UUID.randomUUID()}",
+            potId = pot.id,
+            direction = SAVINGS_DIRECTION_IN,
+            amountMinor = pot.monthlyPlanMinor,
+            occurredOn = entry.occurredOn,
+            source = SAVINGS_SOURCE_AUTO,
+            linkedEntryId = entry.id,
+            note = "工资日转入",
+            createdAt = now,
+        )
+        storage.insert(SAVINGS_TRANSFER_COLLECTION, json.encodeToString(transfer), transfer.id)
+    }
+
+    private fun setSalaryAuto(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val enabled = params["enabled"]?.trim()?.toBooleanStrictOrNull()
+            ?: return PluginActionResult.Failure("缺少工资日转入开关")
+        val now = System.currentTimeMillis()
+        val budget = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
+        if (enabled) {
+            val potId = params["potId"]?.trim().orEmpty().ifBlank {
+                budget.salaryPotId.ifBlank { budget.carryPotId }
+            }
+            val pot = readSavingsPots(storage).firstOrNull { it.id == potId && !it.archived }
+                ?: return PluginActionResult.Failure("请先设置默认接收罐")
+            return runCatching {
+                writeBudget(
+                    storage,
+                    budget.copy(
+                        salaryAutoEnabled = true,
+                        salaryPotId = pot.id,
+                        updatedAt = now,
+                    ),
+                )
+                PluginActionResult.Refresh(
+                    message = "已开启工资日转入：${pot.name}",
+                    sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS),
+                )
+            }.getOrElse { error ->
+                PluginActionResult.Failure("工资日转入设置失败：${error.message ?: "未知错误"}")
+            }
+        }
+        return runCatching {
+            writeBudget(storage, budget.copy(salaryAutoEnabled = false, updatedAt = now))
+            PluginActionResult.Refresh(
+                message = "已关闭工资日转入",
+                sourceIds = listOf(SOURCE_BUDGET, SOURCE_SAVINGS),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("工资日转入设置失败：${error.message ?: "未知错误"}")
+        }
     }
 
     private fun parseAmount(raw: String?): Long {

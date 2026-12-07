@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "pageId": "savings-detail",
+  "title": "存钱罐详情",
+  "nodes": [
+    {
+      "type": "metrics",
+      "sourceId": "ledger_savings_detail"
+    },
+    {
+      "type": "section",
+      "title": "存入 / 取出",
+      "children": [
+        {
+          "type": "input",
+          "id": "amount",
+          "label": "金额",
+          "kind": "money",
+          "placeholder": "0.00"
+        },
+        {
+          "type": "input",
+          "id": "category",
+          "label": "支出分类（使用存款时）",
+          "placeholder": "默认其他"
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "datePicker",
+              "id": "date",
+              "placeholder": "选择日期",
+              "defaultToday": true
+            },
+            {
+              "type": "input",
+              "id": "note",
+              "label": "备注",
+              "placeholder": "可选"
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "存入",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.transfer_savings",
+                "params": {
+                  "direction": "in"
+                }
+              }
+            },
+            {
+              "type": "button",
+              "label": "取出",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.transfer_savings",
+                "params": {
+                  "direction": "out"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "label": "使用存款记一笔支出",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.spend_redeem"
+          }
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": "编辑存钱罐",
+      "emphasis": "secondary",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.edit_pot"
+      }
+    },
+    {
+      "type": "button",
+      "label": "设为默认接收罐",
+      "emphasis": "secondary",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.set_carry_destination",
+        "params": {
+          "destination": "pot"
+        }
+      }
+    },
+    {
+      "type": "title",
+      "text": "资金流水",
+      "level": 3
+    },
+    {
+      "type": "recordList",
+      "sourceId": "ledger_savings_detail",
+      "emptyTitle": "暂无流水",
+      "emptyMessage": "存入第一笔钱，开始记录这个目标。"
+    }
+  ]
+}

@@ -2,12 +2,15 @@ package com.lifehub.plugin.ledger.apk
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import com.lifehub.app.plugins.LedgerPlugin
+import com.lifehub.pluginapi.HostNotificationRequest
+import com.lifehub.pluginapi.PluginHostProtocol
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionRequest
 import com.lifehub.pluginapi.PluginApkProtocol
@@ -16,6 +19,9 @@ import com.lifehub.pluginapi.PluginPageDataRequest
 import com.lifehub.pluginapi.PluginPathRules
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 /**
  * 记账 APK 插件的 Binder 入口。
@@ -33,7 +39,8 @@ class LedgerApkProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        if (!isTrustedCaller()) {
+        val callerPackage = callingPackage
+        if (!isTrustedCaller(callerPackage)) {
             return errorBundle("未授权的调用方")
         }
         return try {
@@ -92,6 +99,11 @@ class LedgerApkProvider : ContentProvider() {
                             },
                         ),
                     )
+                    if (request.sourceId == LedgerPlugin.SOURCE_SAVINGS ||
+                        request.sourceId == LedgerPlugin.SOURCE_SAVINGS_DETAIL
+                    ) {
+                        runCatching { maybeNotifyTargetReached(callerPackage) }
+                    }
                     jsonBundle(json.encodeToString(result))
                 }
 
@@ -135,6 +147,70 @@ class LedgerApkProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
     ): Int = 0
 
+    /** 存钱罐页面加载后检查目标达成；每个罐只通知一次。 */
+    private fun maybeNotifyTargetReached(hostPackage: String?) {
+        val balances = storage.readAll("savings_transfers")
+            .mapNotNull { record ->
+                runCatching { json.decodeFromString<TransferNotice>(record.payload) }.getOrNull()
+            }
+            .groupBy { it.potId }
+            .mapValues { (_, list) ->
+                list.sumOf { if (it.direction == "in") it.amountMinor else -it.amountMinor }
+            }
+        storage.readAll("savings_pots").forEach { record ->
+            val pot = runCatching {
+                json.decodeFromString<PotNotice>(record.payload)
+            }.getOrNull() ?: return@forEach
+            if (pot.id.isBlank() || pot.archived || pot.targetNotified ||
+                pot.targetMinor <= 0L
+            ) {
+                return@forEach
+            }
+            if ((balances[pot.id] ?: 0L) < pot.targetMinor) return@forEach
+            val sent = sendHostNotification(
+                title = "存钱罐目标达成：${pot.name}",
+                body = "已经存够 ¥${formatMinor(pot.targetMinor)}",
+                hostPackage = hostPackage,
+            )
+            if (!sent) return@forEach
+            val payload = json.parseToJsonElement(record.payload).jsonObject
+            val updated = JsonObject(payload + ("targetNotified" to JsonPrimitive(true)))
+            storage.update("savings_pots", pot.id, updated.toString())
+        }
+    }
+
+    private fun sendHostNotification(
+        title: String,
+        body: String,
+        hostPackage: String?,
+    ): Boolean {
+        val appContext = context ?: return false
+        val intent = Intent(PluginHostProtocol.ACTION_PROVIDER)
+        val providers = appContext.packageManager.queryIntentContentProviders(intent, 0)
+        // 同一设备可能同时安装 release 与 debug 宿主，必须发回实际调用插件的那个，
+        // 否则会被另一个宿主的能力校验拒绝。
+        val info = providers.firstOrNull {
+            it.providerInfo.packageName == hostPackage
+        }?.providerInfo ?: providers.firstOrNull { provider ->
+            provider.providerInfo.packageName == HOST_PACKAGE ||
+                provider.providerInfo.packageName == HOST_DEBUG_PACKAGE
+        }?.providerInfo ?: return false
+        val authority = info.authority ?: return false
+        val payload = PluginHostProtocol.json.encodeToString(
+            HostNotificationRequest(title = title, body = body),
+        )
+        val bundle = appContext.contentResolver.call(
+            Uri.parse("content://$authority"),
+            PluginHostProtocol.METHOD_NOTIFY,
+            payload,
+            null,
+        )
+        return bundle?.getBoolean(PluginHostProtocol.KEY_OK) == true
+    }
+
+    private fun formatMinor(minor: Long): String =
+        java.math.BigDecimal.valueOf(minor, 2).setScale(2).toPlainString()
+
     private fun readAsset(path: String): String {
         require(PluginPathRules.isSafeRelativePath(path)) { "插件资产路径不安全：$path" }
         return requireNotNull(context).assets
@@ -159,11 +235,26 @@ class LedgerApkProvider : ContentProvider() {
         putString(PluginApkProtocol.KEY_ERROR, message)
     }
 
-    private fun isTrustedCaller(): Boolean {
-        val caller = callingPackage
-        if (caller == HOST_PACKAGE || caller == HOST_DEBUG_PACKAGE) return true
+    private fun isTrustedCaller(callerPackage: String?): Boolean {
+        if (callerPackage == HOST_PACKAGE || callerPackage == HOST_DEBUG_PACKAGE) return true
         return Binder.getCallingUid() == Process.myUid()
     }
+
+    @kotlinx.serialization.Serializable
+    private data class PotNotice(
+        val id: String = "",
+        val name: String = "",
+        val targetMinor: Long = 0L,
+        val archived: Boolean = false,
+        val targetNotified: Boolean = false,
+    )
+
+    @kotlinx.serialization.Serializable
+    private data class TransferNotice(
+        val potId: String = "",
+        val direction: String = "in",
+        val amountMinor: Long = 0L,
+    )
 
     private companion object {
         const val MANIFEST_FILE = "manifest.json"

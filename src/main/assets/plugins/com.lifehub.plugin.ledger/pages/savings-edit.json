@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "pageId": "savings-edit",
+  "title": "存钱罐",
+  "nodes": [
+    {
+      "type": "input",
+      "id": "name",
+      "label": "存钱罐名称",
+      "required": true,
+      "placeholder": "例如：换电脑基金",
+      "autofocus": true
+    },
+    {
+      "type": "emojiPicker",
+      "id": "emoji",
+      "label": "图标",
+      "collapsedCount": 10,
+      "options": [
+        "🐷",
+        "💰",
+        "💻",
+        "✈️",
+        "🏠",
+        "🚗",
+        "🎓",
+        "💍",
+        "🎁",
+        "🛟",
+        "📱",
+        "🎮",
+        "📚",
+        "🏋️",
+        "🌷",
+        "🐶",
+        "🐱",
+        "🧳",
+        "🎸",
+        "⌚"
+      ]
+    },
+    {
+      "type": "input",
+      "id": "target",
+      "label": "目标金额（可选）",
+      "kind": "money",
+      "placeholder": "例如 12000"
+    },
+    {
+      "type": "datePicker",
+      "id": "deadline",
+      "placeholder": "目标日期（可选）",
+      "defaultToday": false
+    },
+    {
+      "type": "input",
+      "id": "monthlyPlan",
+      "label": "每月计划存入（可选）",
+      "kind": "money",
+      "placeholder": "例如 1000"
+    },
+    {
+      "type": "input",
+      "id": "autoSaveDay",
+      "label": "每月自动存入日（0 关闭）",
+      "placeholder": "例如 10"
+    },
+    {
+      "type": "button",
+      "label": "保存存钱罐",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.save_pot"
+      }
+    }
+  ]
+}

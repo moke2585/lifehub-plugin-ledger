@@ -9,7 +9,7 @@
 | Provider authority | `com.lifehub.plugin.ledger.provider` |
 | 版本 | 1.8.0（versionCode 2） |
 | 插件 SDK | 1（`minHostVersion=1`） |
-| 数据 schema | 1 |
+| 数据 schema | 2（兼容导入 v1） |
 | 页面 | 10 |
 | 能力 | `ui.action`、`storage.private` |
 | APK 协议 | v1（内联响应，不使用分片） |
@@ -20,10 +20,11 @@
 - 周期视图：日/月/年切换、左右翻页、回到今天、按日期分组与结余摘要。
 - 统计：支出柱状图、分类环图、较上月、日均、最大单笔、Top 分类，可下钻到当日/当月/分类明细。
 - 预算：按月独立预算、结转三档（关闭/仅结余/双向）、分类预算，可批量应用到连续月份。
+- 存钱罐：目标金额、截止日期、月度计划与进度；手动存取、预算结余转入、使用存款核销支出；固定日自动存入与零钱攒入；存取不计入收支统计。
 - 借还台账：区分我借出（应收）与我借入（应付），还款可关联原借款并冲减剩余金额。
 - 分类：编辑页 5 列分类网格，按使用频率排序；支持新建、改名、换图标与删除，删除后历史记录保留。
 - 搜索与筛选：顶栏搜索页、方向筛选、最近关键词。
-- 宿主集成：主页小组件“本月支出”“本月预算”，全局搜索数据源 `ledger_search`。
+- 宿主集成：主页小组件“本月支出”“本月预算”“存钱罐”，全局搜索数据源 `ledger_search`。
 
 ## 页面
 
@@ -41,6 +42,9 @@
 | `category-edit` | 编辑分类 |
 | `loans` | 借还台账 |
 | `loan-match` | 关联借款 |
+| `savings` | 存钱罐 |
+| `savings-detail` | 存钱罐详情 |
+| `savings-edit` | 新建/编辑存钱罐 |
 
 页面结构遵循宿主的 [页面 schema v1](https://github.com/moke2585/lifehub/blob/main/docs/plugin-schema-v1.md)；宿主负责样式、主题与动效，插件只返回节点与数据。
 
@@ -54,6 +58,9 @@
 | `entries_trash` | 回收站（30 天） |
 | `budget` | 月度预算、结转模式与分类预算 |
 | `categories` | 分类图标注册表与已删除分类 |
+| `savings_pots` | 存钱罐 |
+| `savings_transfers` | 存钱罐流水 |
+| `savings_months` | 已关闭月份的预算结算事实 |
 
 当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险；卸载 APK 会删除插件数据库，重新安装后可从宿主旧库再次迁移。
 
