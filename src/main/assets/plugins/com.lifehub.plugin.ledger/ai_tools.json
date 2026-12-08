@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "name": "query_month_summary",
+      "riskLevel": "read_only",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "minLength": 7,
+            "maxLength": 7,
+            "description": "月份，格式 YYYY-MM；省略时查询当前月"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_entries",
+      "riskLevel": "read_only",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "搜索关键词，匹配分类、备注或借贷对方"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 10,
+            "description": "最多返回的记录数量，默认 10"
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "add_entry",
+      "riskLevel": "mutate",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "description": "金额（元），最多两位小数"
+          },
+          "direction": {
+            "type": "string",
+            "enum": ["expense", "income"],
+            "description": "expense 支出，income 收入"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "分类名称，例如餐饮、交通、工资"
+          },
+          "date": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "description": "发生日期 YYYY-MM-DD，省略时使用今天"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "备注，可选"
+          }
+        },
+        "required": ["amount", "direction", "category"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

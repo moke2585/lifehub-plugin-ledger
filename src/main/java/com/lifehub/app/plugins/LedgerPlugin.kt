@@ -8,6 +8,11 @@ import com.lifehub.pluginapi.PluginAction
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionHandler
 import com.lifehub.pluginapi.PluginActionResult
+import com.lifehub.pluginapi.PluginAiToolCallRequest
+import com.lifehub.pluginapi.PluginAiToolCallResponse
+import com.lifehub.pluginapi.PluginAiToolErrorCodes
+import com.lifehub.pluginapi.PluginAiToolErrorPayload
+import com.lifehub.pluginapi.PluginAiToolResultPayload
 import com.lifehub.pluginapi.PluginDataAction
 import com.lifehub.pluginapi.PluginDataItem
 import com.lifehub.pluginapi.PluginDataLimits
@@ -24,6 +29,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -164,6 +175,10 @@ object LedgerPlugin : PluginModule {
     const val SOURCE_SAVINGS: String = "ledger_savings"
     const val SOURCE_SAVINGS_DETAIL: String = "ledger_savings_detail"
 
+    const val AI_TOOL_QUERY_MONTH_SUMMARY: String = "query_month_summary"
+    const val AI_TOOL_SEARCH_ENTRIES: String = "search_entries"
+    const val AI_TOOL_ADD_ENTRY: String = "add_entry"
+
     const val LOAN_CATEGORY: String = "借钱"
     const val REPAY_CATEGORY: String = "还钱"
     const val LOAN_LEND: String = "lend"
@@ -197,6 +212,12 @@ object LedgerPlugin : PluginModule {
     private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     private const val MAX_CATEGORY_BUDGETS = 30
     private const val MAX_CATEGORY_OPTIONS = 40
+    private const val AI_QUERY_MAX_LENGTH = 100
+    private const val AI_LIMIT_DEFAULT = 10
+    private const val AI_LIMIT_MAX = 20
+    private const val AI_NOTE_PREVIEW_LENGTH = 200
+    private const val AI_RECEIPT_COLLECTION = "ai_receipts"
+    private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
     private const val MAX_BUDGET_FORWARD_MONTHS = 36
     private const val MAX_SAVINGS_POTS = 30
     private const val MAX_POT_NAME_LENGTH = 40
@@ -356,6 +377,306 @@ object LedgerPlugin : PluginModule {
             loadSavingsDetail(context)
         },
     )
+
+    /**
+     * 执行 AI 只读工具。宿主已完成授权与 schema 校验，这里再做业务范围检查。
+     *
+     * 金额以最小货币单位返回，摘要使用与页面一致的 ¥ 格式；结果只保留问答所需字段。
+     */
+    fun executeAiTool(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse = when (request.tool) {
+        AI_TOOL_QUERY_MONTH_SUMMARY -> queryMonthSummaryForAi(request, storage)
+        AI_TOOL_SEARCH_ENTRIES -> searchEntriesForAi(request, storage)
+        AI_TOOL_ADD_ENTRY -> addEntryForAi(request, storage)
+        else -> aiToolError(
+            PluginAiToolErrorCodes.TOOL_NOT_FOUND,
+            "未知 AI 工具：${request.tool}",
+        )
+    }
+
+    private fun queryMonthSummaryForAi(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse {
+        if (storage == null) {
+            return aiToolError(PluginAiToolErrorCodes.DENIED, "插件未获得私有存储授权")
+        }
+        val rawMonth = request.arguments["month"].stringValue()?.trim().orEmpty()
+        val month = if (rawMonth.isBlank()) {
+            YearMonth.now()
+        } else {
+            runCatching { YearMonth.parse(rawMonth) }.getOrElse {
+                return aiToolError(
+                    PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                    "month 必须为 YYYY-MM 格式",
+                )
+            }
+        }
+        val entries = readAllEntries(storage).filter { entry ->
+            val date = runCatching { LocalDate.parse(entry.occurredOn) }.getOrNull()
+                ?: return@filter false
+            YearMonth.from(date) == month
+        }
+        val expenseMinor = entries.filter { it.direction == "expense" }.sumOf { it.amountMinor }
+        val incomeMinor = entries.filter { it.direction == "income" }.sumOf { it.amountMinor }
+        val balanceMinor = incomeMinor - expenseMinor
+        val data = buildJsonObject {
+            put("month", month.toString())
+            put("currency", "CNY")
+            put("expenseMinor", expenseMinor)
+            put("incomeMinor", incomeMinor)
+            put("balanceMinor", balanceMinor)
+            put("entryCount", entries.size)
+        }
+        val summary = if (entries.isEmpty()) {
+            "$month 没有记账记录"
+        } else {
+            "$month 支出 ${formatMinor(expenseMinor)}，收入 ${formatMinor(incomeMinor)}，" +
+                "结余 ${formatSignedMinor(balanceMinor)}，共 ${entries.size} 笔"
+        }
+        return PluginAiToolCallResponse(
+            ok = true,
+            result = PluginAiToolResultPayload(summary = summary, data = data),
+        )
+    }
+
+    private fun searchEntriesForAi(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse {
+        if (storage == null) {
+            return aiToolError(PluginAiToolErrorCodes.DENIED, "插件未获得私有存储授权")
+        }
+        val query = request.arguments["query"].stringValue()?.trim().orEmpty()
+        if (query.isBlank()) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "query 不能为空")
+        }
+        if (query.length > AI_QUERY_MAX_LENGTH) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "query 最多 $AI_QUERY_MAX_LENGTH 个字",
+            )
+        }
+        val limit = request.arguments["limit"].intValue() ?: AI_LIMIT_DEFAULT
+        if (limit !in 1..AI_LIMIT_MAX) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "limit 必须在 1..$AI_LIMIT_MAX 之间",
+            )
+        }
+
+        val matches = readAllEntries(storage)
+            .filter { entry ->
+                entry.category.contains(query, ignoreCase = true) ||
+                    entry.note.contains(query, ignoreCase = true) ||
+                    entry.counterparty.contains(query, ignoreCase = true)
+            }
+            .sortedWith(
+                compareByDescending<LedgerEntry> { it.occurredOn }
+                    .thenByDescending { it.updatedAt },
+            )
+        val items = matches.take(limit)
+        val data = buildJsonObject {
+            put("total", matches.size)
+            put("count", items.size)
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { entry ->
+                        add(
+                            buildJsonObject {
+                                put("id", entry.id)
+                                put("occurredOn", entry.occurredOn)
+                                put("direction", entry.direction)
+                                put("amountMinor", entry.amountMinor)
+                                put("currency", entry.currency)
+                                put("category", entry.category)
+                                if (entry.note.isNotBlank()) {
+                                    put("note", entry.note.take(AI_NOTE_PREVIEW_LENGTH))
+                                }
+                                if (entry.counterparty.isNotBlank()) {
+                                    put("counterparty", entry.counterparty)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        val summary = if (matches.isEmpty()) {
+            "没有找到与「$query」相关的记账记录"
+        } else {
+            buildString {
+                append("找到 ${matches.size} 条与「$query」相关的记账记录")
+                if (matches.size > items.size) append("，展示前 ${items.size} 条")
+            }
+        }
+        return PluginAiToolCallResponse(
+            ok = true,
+            result = PluginAiToolResultPayload(
+                summary = summary,
+                data = data,
+                truncated = matches.size > items.size,
+            ),
+        )
+    }
+
+    private fun addEntryForAi(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse {
+        if (storage == null) {
+            return aiToolError(PluginAiToolErrorCodes.DENIED, "插件未获得私有存储授权")
+        }
+        if (!request.confirmed) {
+            return aiToolError(
+                PluginAiToolErrorCodes.CONFIRMATION_REQUIRED,
+                "写操作需要用户确认",
+            )
+        }
+        readAiToolReceipt(storage, request.requestId)?.let { return it }
+
+        val amountRaw = request.arguments["amount"]
+        val amount = (amountRaw as? JsonPrimitive)?.takeIf { !it.isString }?.content
+            ?.let { runCatching { BigDecimal(it) }.getOrNull() }
+        if (amount == null || amount <= BigDecimal.ZERO) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "amount 必须大于 0")
+        }
+        if (amount.stripTrailingZeros().scale() > 2) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "amount 最多两位小数",
+            )
+        }
+        val amountMinor = runCatching {
+            amount.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+        }.getOrElse {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "amount 超出范围")
+        }
+        val direction = when (request.arguments["direction"].stringValue()?.trim()?.lowercase(Locale.ROOT)) {
+            "expense", "支出" -> "expense"
+            "income", "收入" -> "income"
+            else -> return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "direction 必须为 expense 或 income",
+            )
+        }
+        val category = request.arguments["category"].stringValue()?.trim().orEmpty()
+        if (category.isBlank()) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "category 不能为空")
+        }
+        if (category.length > 40) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "category 最多 40 个字")
+        }
+        val rawDate = request.arguments["date"].stringValue()?.trim().orEmpty()
+        val occurredOn = if (rawDate.isBlank()) {
+            LocalDate.now().toString()
+        } else {
+            runCatching { LocalDate.parse(rawDate) }.getOrElse {
+                return aiToolError(
+                    PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                    "date 必须为 YYYY-MM-DD 格式",
+                )
+            }.toString()
+        }
+        val note = request.arguments["note"].stringValue()?.trim().orEmpty()
+        if (note.length > 500) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "note 最多 500 个字")
+        }
+
+        val now = System.currentTimeMillis()
+        val entry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            amountMinor = amountMinor,
+            direction = direction,
+            category = category,
+            occurredOn = occurredOn,
+            note = note,
+            createdAt = now,
+            updatedAt = now,
+        )
+        return try {
+            storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+            val response = PluginAiToolCallResponse(
+                ok = true,
+                result = PluginAiToolResultPayload(
+                    summary = "已记一笔${if (direction == "expense") "支出" else "收入"}：" +
+                        "$category ${formatMinor(amountMinor)}（$occurredOn）",
+                    data = buildJsonObject {
+                        put("id", entry.id)
+                        put("occurredOn", entry.occurredOn)
+                        put("direction", entry.direction)
+                        put("amountMinor", entry.amountMinor)
+                        put("currency", entry.currency)
+                        put("category", entry.category)
+                    },
+                ),
+                refreshSourceIds = listOf(SOURCE_ENTRIES, SOURCE_SUMMARY, SOURCE_INSIGHTS),
+            )
+            writeAiToolReceipt(storage, request.requestId, response)
+            response
+        } catch (_: Exception) {
+            aiToolError(PluginAiToolErrorCodes.INTERNAL_ERROR, "保存记账记录失败")
+        }
+    }
+
+    /** 写工具按 requestId 返回 24 小时内的同一结果，避免模型重试造成重复记账。 */
+    private fun readAiToolReceipt(
+        storage: PluginStorage,
+        requestId: String,
+    ): PluginAiToolCallResponse? {
+        val record = storage.get(AI_RECEIPT_COLLECTION, requestId) ?: return null
+        val receipt = runCatching {
+            json.decodeFromString<AiToolReceipt>(record.payload)
+        }.getOrNull() ?: return null
+        if (System.currentTimeMillis() - receipt.createdAt > AI_RECEIPT_TTL_MILLIS) {
+            storage.delete(AI_RECEIPT_COLLECTION, requestId)
+            return null
+        }
+        return runCatching {
+            json.decodeFromString<PluginAiToolCallResponse>(receipt.responseJson)
+        }.getOrNull()
+    }
+
+    private fun writeAiToolReceipt(
+        storage: PluginStorage,
+        requestId: String,
+        response: PluginAiToolCallResponse,
+    ) {
+        val payload = json.encodeToString(
+            AiToolReceipt(
+                createdAt = System.currentTimeMillis(),
+                responseJson = json.encodeToString(response),
+            ),
+        )
+        runCatching {
+            if (storage.get(AI_RECEIPT_COLLECTION, requestId) == null) {
+                storage.insert(AI_RECEIPT_COLLECTION, payload, requestId)
+            } else {
+                storage.update(AI_RECEIPT_COLLECTION, requestId, payload)
+            }
+        }
+    }
+
+    @Serializable
+    private data class AiToolReceipt(
+        val createdAt: Long,
+        val responseJson: String,
+    )
+
+    private fun aiToolError(code: String, message: String): PluginAiToolCallResponse =
+        PluginAiToolCallResponse(
+            ok = false,
+            error = PluginAiToolErrorPayload(code = code, message = message),
+        )
+
+    private fun JsonElement?.stringValue(): String? =
+        (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonElement?.intValue(): Int? =
+        (this as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
     private fun save(context: PluginActionContext): PluginActionResult {
         val storage = context.storage

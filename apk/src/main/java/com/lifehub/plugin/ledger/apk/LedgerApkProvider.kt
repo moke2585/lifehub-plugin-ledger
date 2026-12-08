@@ -13,10 +13,16 @@ import com.lifehub.pluginapi.HostNotificationRequest
 import com.lifehub.pluginapi.PluginHostProtocol
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionRequest
+import com.lifehub.pluginapi.PluginAiToolCallRequest
+import com.lifehub.pluginapi.PluginAiToolCallResponse
+import com.lifehub.pluginapi.PluginAiToolErrorCodes
+import com.lifehub.pluginapi.PluginAiToolErrorPayload
+import com.lifehub.pluginapi.PluginAiToolsFileParser
 import com.lifehub.pluginapi.PluginApkProtocol
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataRequest
 import com.lifehub.pluginapi.PluginPathRules
+import com.lifehub.pluginapi.PluginToolSchemaValidator
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
@@ -105,6 +111,43 @@ class LedgerApkProvider : ContentProvider() {
                         runCatching { maybeNotifyTargetReached(callerPackage) }
                     }
                     jsonBundle(json.encodeToString(result))
+                }
+
+                PluginApkProtocol.METHOD_AI_TOOL -> {
+                    val request = json.decodeFromString<PluginAiToolCallRequest>(
+                        arg ?: return errorBundle("缺少 AI 工具请求"),
+                    )
+                    if (request.pluginId != LedgerPlugin.PLUGIN_ID) {
+                        return errorBundle("插件 ID 不匹配：${request.pluginId}")
+                    }
+                    if (request.protocol != AI_TOOL_PROTOCOL) {
+                        return aiToolErrorBundle(
+                            PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                            "不支持的 AI 工具协议版本：${request.protocol}",
+                        )
+                    }
+                    if (!REQUEST_ID_PATTERN.matches(request.requestId)) {
+                        return aiToolErrorBundle(
+                            PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                            "requestId 不合法",
+                        )
+                    }
+                    val schema = aiToolSchema(request.tool)
+                        ?: return aiToolErrorBundle(
+                            PluginAiToolErrorCodes.TOOL_NOT_FOUND,
+                            "未声明的 AI 工具：${request.tool}",
+                        )
+                    val issues = PluginToolSchemaValidator.validateArguments(
+                        schema,
+                        request.arguments.toString(),
+                    )
+                    if (issues.isNotEmpty()) {
+                        return aiToolErrorBundle(
+                            PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                            issues.take(3).joinToString("；") { "${it.path}: ${it.message}" },
+                        )
+                    }
+                    jsonBundle(json.encodeToString(LedgerPlugin.executeAiTool(request, storage)))
                 }
 
                 PluginApkProtocol.METHOD_EXPORT_BACKUP -> jsonBundle(storage.exportSnapshot())
@@ -219,6 +262,26 @@ class LedgerApkProvider : ContentProvider() {
             .use { it.readText() }
     }
 
+    /** 从 ai_tools.json 读取已发布 schema，保证插件侧校验与宿主一致。 */
+    private fun aiToolSchema(tool: String): String? {
+        val raw = runCatching { readAsset(AI_TOOLS_FILE) }.getOrNull() ?: return null
+        val document = PluginAiToolsFileParser.parse(raw).getOrNull() ?: return null
+        return document.tools
+            .firstOrNull { it.name == tool }
+            ?.inputSchema
+            ?.takeIf { it is JsonObject }
+            ?.toString()
+    }
+
+    private fun aiToolErrorBundle(code: String, message: String): Bundle = jsonBundle(
+        json.encodeToString(
+            PluginAiToolCallResponse(
+                ok = false,
+                error = PluginAiToolErrorPayload(code = code, message = message),
+            ),
+        ),
+    )
+
     private fun jsonBundle(value: String): Bundle {
         val bytes = value.toByteArray(Charsets.UTF_8).size
         if (bytes > PluginApkProtocol.MAX_PAYLOAD_BYTES) {
@@ -258,8 +321,11 @@ class LedgerApkProvider : ContentProvider() {
 
     private companion object {
         const val MANIFEST_FILE = "manifest.json"
+        const val AI_TOOLS_FILE = "ai_tools.json"
+        const val AI_TOOL_PROTOCOL = 1
         const val KEY_RECORD_COUNT = "recordCount"
         const val HOST_PACKAGE = "com.lifehub.app"
         const val HOST_DEBUG_PACKAGE = "com.lifehub.app.debug"
+        val REQUEST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 }
