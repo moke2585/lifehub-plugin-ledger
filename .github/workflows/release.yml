@@ -8,10 +8,6 @@ on:
       tag:
         description: "已存在的 v* 标签"
         required: true
-      host_ref:
-        description: "宿主仓库 ref"
-        required: false
-        default: main
 
 permissions:
   contents: write
@@ -20,46 +16,15 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      BUILD_ROOT: ${{ github.workspace }}/../lifehub-build
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      HOST_REF: ${{ github.event.inputs.host_ref || 'main' }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Checkout host repository
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository_owner }}/lifehub
-          ref: ${{ env.HOST_REF }}
-          token: ${{ secrets.LIFEHUB_PLUGIN_REPOS_TOKEN || github.token }}
-          path: build-src/lifehub
-
-      - name: Checkout memo plugin repository
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository_owner }}/lifehub-plugin-memo
-          token: ${{ secrets.LIFEHUB_PLUGIN_REPOS_TOKEN || github.token }}
-          path: build-src/memo
-
-      - name: Checkout travel plugin repository
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository_owner }}/lifehub-plugin-travel
-          token: ${{ secrets.LIFEHUB_PLUGIN_REPOS_TOKEN || github.token }}
-          path: build-src/travel
-
-      - name: Arrange sibling build tree
-        run: |
-          mkdir -p "$BUILD_ROOT/lifehub-plugin-ledger"
-          git archive HEAD | tar -x -C "$BUILD_ROOT/lifehub-plugin-ledger"
-          mv build-src/lifehub "$BUILD_ROOT/lifehub"
-          mv build-src/memo "$BUILD_ROOT/lifehub-plugin-memo"
-          mv build-src/travel "$BUILD_ROOT/lifehub-plugin-travel"
-          chmod +x "$BUILD_ROOT/lifehub/gradlew"
-
+      # 自 ADR-0016 起本仓库独立构建：通过 Maven 构件依赖宿主发布的插件 SDK，
+      # 无需检出宿主或其他插件仓库；签名密钥仍与宿主统一（四个 Secrets）。
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -67,8 +32,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Make wrapper executable
+        run: chmod +x gradlew
+
       - name: Validate tag and versions
         run: python3 .github/scripts/check_versions.py
+
+      - name: Unit tests and package self-validation
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Decode release keystore
         env:
@@ -82,7 +53,6 @@ jobs:
           test -s "$RUNNER_TEMP/lifehub-release.keystore"
 
       - name: Build signed plugin APK
-        working-directory: ${{ env.BUILD_ROOT }}/lifehub
         env:
           LIFEHUB_RELEASE_STORE_FILE: ${{ runner.temp }}/lifehub-release.keystore
           LIFEHUB_RELEASE_STORE_PASSWORD: ${{ secrets.LIFEHUB_RELEASE_STORE_PASSWORD }}
@@ -92,7 +62,7 @@ jobs:
 
       - name: Verify APK and write metadata
         env:
-          APK: ${{ env.BUILD_ROOT }}/lifehub-plugin-ledger/apk/build/outputs/apk/release/ledger-apk-release.apk
+          APK: apk/build/outputs/apk/release/ledger-apk-release.apk
           REPO_URL: https://github.com/${{ github.repository }}
         run: |
           test -f "$APK"
@@ -105,8 +75,8 @@ jobs:
           SHA=$(cut -d' ' -f1 "$RUNNER_TEMP/sha256.txt")
           echo "$SHA  ledger-apk-release.apk" > "$RUNNER_TEMP/ledger-apk-release.apk.sha256"
           python3 .github/scripts/write_release_metadata.py \
-            --manifest "$BUILD_ROOT/lifehub-plugin-ledger/src/main/assets/plugins/com.lifehub.plugin.ledger/manifest.json" \
-            --gradle "$BUILD_ROOT/lifehub-plugin-ledger/apk/build.gradle.kts" \
+            --manifest "src/main/assets/plugins/com.lifehub.plugin.ledger/manifest.json" \
+            --gradle "apk/build.gradle.kts" \
             --apk "$APK" \
             --signer "$SIGNER" \
             --url "$REPO_URL/releases/download/$TAG/ledger-apk-release.apk" \
@@ -118,7 +88,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APK: ${{ env.BUILD_ROOT }}/lifehub-plugin-ledger/apk/build/outputs/apk/release/ledger-apk-release.apk
+          APK: apk/build/outputs/apk/release/ledger-apk-release.apk
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
