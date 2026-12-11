@@ -8,9 +8,9 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.ledger`
 - Provider authority：`com.lifehub.plugin.ledger.provider`
-- 版本 1.8.0（versionCode 2），数据 schema 1
-- 页面 10，action 16，data handler 8
-- 能力：`ui.action`、`storage.private`
+- 版本 1.9.2（versionCode 7），数据 schema 2
+- 页面 15，AI 工具 3
+- 能力：`ui.action`、`storage.private`、`notification.send`
 - APK 协议 v1（内联，不使用分片）
 
 ## 模块与关键文件
@@ -42,17 +42,18 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 | `entries_trash` | 30 天回收站 |
 | `budget` | 月度/分类预算、结转 |
 | `categories` | 自定义分类与 Emoji |
+| `savings_pots` | 存钱罐目标与进度 |
+| `savings_transfers` | 存钱罐转入/取出流水 |
+| `savings_months` | 存钱罐月度结转记录 |
 
 APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。旧内置库由宿主 `LedgerApkMigration` 读取并导入，插件本身不读宿主数据库。
 
 ## 构建与测试
 
-本仓库不能单独构建，需要与 `lifehub` 同级：
+本仓库独立构建（ADR-0016）：通过 Maven 构件依赖宿主发布的插件 SDK（版本见 gradle.properties 的 lifehubSdkVersion），无需检出宿主或其他插件仓库：
 
 ```powershell
-cd ..\lifehub
-.\gradlew.bat :plugins:ledger:testDebugUnitTest
-.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat testDebugUnitTest      # 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
 .\gradlew.bat :plugins:ledger-apk:assembleDebug
 ```
 
@@ -69,7 +70,7 @@ cd ..\lifehub
 
 - `manifest.version` 与 `apk/build.gradle.kts` 的 `versionName` 必须一致。
 - 发布前提升 `versionCode`。
-- 推送 `v*` 标签运行 `.github/workflows/release.yml`；需要 `LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。
+- 推送 `v*` 标签运行 `.github/workflows/release.yml`；工作流自 ADR-0016 起独立构建，不再检出宿主；需要 `LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。
 - 索引仓库扫描 Release 后开 PR，合并后签名 `registry.json`。
 
 ## 约定与陷阱

@@ -7,11 +7,11 @@
 | 插件 ID | `com.lifehub.plugin.ledger` |
 | APK 包名 | `com.lifehub.plugin.ledger` |
 | Provider authority | `com.lifehub.plugin.ledger.provider` |
-| 版本 | 1.8.0（versionCode 2） |
+| 版本 | 1.9.2（versionCode 7） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 2（兼容导入 v1） |
-| 页面 | 10 |
-| 能力 | `ui.action`、`storage.private` |
+| 页面 | 15 |
+| 能力 | `ui.action`、`storage.private`、`notification.send` |
 | APK 协议 | v1（内联响应，不使用分片） |
 
 ## 功能
@@ -87,16 +87,11 @@ lifehub-plugin-ledger/
 
 ## 构建与测试
 
-本仓库不能单独构建：`plugin-api`、`plugin-runtime` 与宿主构建脚本位于同级宿主仓库。请把本仓库与 `lifehub` 放在同一父目录。
+本仓库独立构建（ADR-0016）：通过 Maven 构件依赖宿主发布的插件 SDK（版本见 gradle.properties 的 lifehubSdkVersion），无需检出宿主或其他插件仓库。
 
 ```powershell
-cd ..\lifehub
-
-# 插件单元测试（35 项）
-.\gradlew.bat :plugins:ledger:testDebugUnitTest
-
-# 插件包校验
-.\gradlew.bat :dev-harness:validatePlugins
+# 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
+.\gradlew.bat testDebugUnitTest
 
 # 调试 APK
 .\gradlew.bat :plugins:ledger-apk:assembleDebug
@@ -123,13 +118,12 @@ adb install -r lifehub-plugin-ledger\apk\build\outputs\apk\debug\ledger-apk-debu
 
 ## 发布
 
-推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)：
+推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)。工作流自 ADR-0016 起独立构建，不再检出宿主；所需 Secrets 不变（四个签名 Secrets）：
 
-1. 检出宿主 `main` 与 memo/travel 到同级构建目录；
-2. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
-3. 使用与宿主相同的签名配置构建 `:plugins:ledger-apk:assembleRelease`；
-4. 用 `apksigner` 验签，生成 `plugin-release.json`；
-5. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
+1. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
+2. 使用与宿主相同的签名配置构建 `:plugins:ledger-apk:assembleRelease`；
+3. 用 `apksigner` 验签，生成 `plugin-release.json`；
+4. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
 
 需要配置 Secrets：`LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。索引仓库扫描 Release 后开 PR，合并后签名 `registry.json`。
 

@@ -14,9 +14,7 @@
 ## 验证
 
 ```powershell
-cd ..\lifehub
-.\gradlew.bat :plugins:ledger:testDebugUnitTest
-.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat testDebugUnitTest      # 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
 .\gradlew.bat :plugins:ledger-apk:assembleDebug
 ```
 

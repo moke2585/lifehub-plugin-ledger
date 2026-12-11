@@ -20,12 +20,10 @@
 
 ## 提交前检查
 
-在本仓库与 `lifehub` 同级的前提下：
+本仓库独立构建（ADR-0016），无需与宿主仓库同级：
 
 ```powershell
-cd ..\lifehub
-.\gradlew.bat :plugins:ledger:testDebugUnitTest
-.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat testDebugUnitTest      # 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
 ```
 
 涉及数据 schema、页面、APK provider 或备份的改动，需要同步 README，并在真机验证迁移与页面路径。
