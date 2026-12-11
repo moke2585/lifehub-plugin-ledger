@@ -85,7 +85,7 @@
         {
           "type": "cardList",
           "sourceId": "ledger_budget",
-          "columns": 2,
+          "columns": 1,
           "emptyTitle": "暂无预算设置",
           "emptyMessage": "保存月度预算后，可在这里切换结转方式并管理分类预算。"
         },
