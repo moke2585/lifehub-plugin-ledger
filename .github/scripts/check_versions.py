@@ -12,18 +12,17 @@ from pathlib import Path
 
 def main() -> int:
     tag = os.environ.get("TAG", "")
-    build_root = Path(os.environ["BUILD_ROOT"])
     if not tag.startswith("v"):
         raise SystemExit(f"标签必须以 v 开头：{tag}")
     version = tag[1:]
 
-    gradle = (build_root / "lifehub-plugin-ledger/apk/build.gradle.kts").read_text(
-        encoding="utf-8",
-    )
+    # 独立构建（ADR-0016）后工作区只有本仓库，路径按脚本位置解析，不再依赖 BUILD_ROOT。
+    repo_root = Path(__file__).resolve().parents[2]
+    gradle = (repo_root / "apk/build.gradle.kts").read_text(encoding="utf-8")
     manifest = json.loads(
         (
-            build_root
-            / "lifehub-plugin-ledger/src/main/assets/plugins/com.lifehub.plugin.ledger/manifest.json"
+            repo_root
+            / "src/main/assets/plugins/com.lifehub.plugin.ledger/manifest.json"
         ).read_text(encoding="utf-8"),
     )
 
