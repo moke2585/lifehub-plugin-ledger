@@ -99,3 +99,36 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+// Robolectric 的 android-all jar 交给 Gradle 解析并离线使用：测试运行期不再从 Maven Central 下载，
+// runner 网络抖动不会再让单测与发布偶发失败，依赖统一走 Gradle 缓存（setup-gradle 可缓存）。
+// 坐标必须与 Robolectric 4.14.1 DefaultSdkProvider 中对应 SDK 的 instrumented 版本一致：
+// 14 是测试声明的 @Config(sdk = [34])，15 是加载 app package 时按 targetSdk 钳到的最高受支持 SDK。
+// 新增 @Config(sdk = [...]) 时同步补充；升级 Robolectric 后按其 DefaultSdkProvider 校正。
+// 两个版本属于同一模块，必须各用一个 configuration：同一 configuration 内 Gradle 冲突解析只保留最高版本。
+val robolectricAndroidAll34: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val robolectricAndroidAll35: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    robolectricAndroidAll34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricAndroidAll35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+}
+
+val robolectricJarDir = layout.buildDirectory.dir("robolectric-jars")
+
+val prepareRobolectricJars by tasks.registering(Sync::class) {
+    from(robolectricAndroidAll34, robolectricAndroidAll35)
+    into(robolectricJarDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarDir.get().asFile.absolutePath)
+}
