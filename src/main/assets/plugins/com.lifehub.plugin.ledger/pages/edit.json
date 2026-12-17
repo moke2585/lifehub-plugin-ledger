@@ -105,6 +105,15 @@
     },
     {
       "type": "button",
+      "label": "自动续费订单",
+      "emphasis": "secondary",
+      "action": {
+        "type": "navigate",
+        "pageId": "subscriptions"
+      }
+    },
+    {
+      "type": "button",
       "label": "保存",
       "action": {
         "type": "host",
