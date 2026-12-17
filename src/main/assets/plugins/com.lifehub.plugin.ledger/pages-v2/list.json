@@ -12,7 +12,7 @@
       }
     },
     {
-      "icon": "loans",
+      "icon": "notes",
       "contentDescription": "关联账单",
       "action": {
         "type": "navigate",
