@@ -12,14 +12,6 @@
       }
     },
     {
-      "icon": "loans",
-      "contentDescription": "借还台账",
-      "action": {
-        "type": "navigate",
-        "pageId": "loans"
-      }
-    },
-    {
       "icon": "chart",
       "contentDescription": "查看统计",
       "action": {
@@ -102,6 +94,29 @@
             "type": "host",
             "actionId": "com.lifehub.plugin.ledger.filter"
           }
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "关联账单",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "loans"
+              }
+            },
+            {
+              "type": "button",
+              "label": "自动续费",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "subscriptions"
+              }
+            }
+          ]
         }
       ],
       "secondary": [

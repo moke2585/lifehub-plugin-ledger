@@ -1,8 +1,8 @@
 {
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
-  "version": "1.9.3",
-  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，借入借出支持还款关联台账，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
+  "version": "1.10.0",
+  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，关联账单支持借出、借入、垫付与收款、还款、报销核销，自动续费订单到期自动记账并提醒，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
   "publisher": "LifeHub",
   "icon": "ledger",
   "minHostVersion": 1,
@@ -19,6 +19,10 @@
     {
       "id": "notification.send",
       "reason": "存钱罐目标达成时发送系统通知"
+    },
+    {
+      "id": "notification.schedule",
+      "reason": "自动续费扣款日自动记账并发送提醒"
     }
   ],
   "entryPage": "list",
@@ -85,15 +89,27 @@
     },
     {
       "id": "loans",
-      "title": "借还台账",
+      "title": "关联账单",
       "file": "pages/loans.json",
       "fileV2": "pages-v2/loans.json"
     },
     {
       "id": "loan-match",
-      "title": "关联借款",
+      "title": "选择关联账单",
       "file": "pages/loan-match.json",
       "fileV2": "pages-v2/loan-match.json"
+    },
+    {
+      "id": "subscriptions",
+      "title": "自动续费",
+      "file": "pages/subscriptions.json",
+      "fileV2": "pages-v2/subscriptions.json"
+    },
+    {
+      "id": "subscription-edit",
+      "title": "续费订单",
+      "file": "pages/subscription-edit.json",
+      "fileV2": "pages-v2/subscription-edit.json"
     },
     {
       "id": "savings",
@@ -180,7 +196,7 @@
     },
     {
       "name": "search_entries",
-      "description": "按关键词搜索记账记录的分类、备注和借贷对方",
+      "description": "按关键词搜索记账记录的分类、备注和关联账单对方",
       "riskLevel": "read_only"
     },
     {

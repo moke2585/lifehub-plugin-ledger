@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 2,
+  "pageId": "subscription-edit",
+  "title": "续费订单",
+  "nodes": [
+    {
+      "type": "section",
+      "title": "订单信息",
+      "children": [
+        {
+          "type": "input",
+          "id": "name",
+          "label": "订单名称",
+          "required": true,
+          "placeholder": "例如：视频会员",
+          "autofocus": true,
+          "validation": {
+            "maxLength": 40,
+            "message": "订单名称最多 40 个字"
+          }
+        },
+        {
+          "type": "input",
+          "id": "amount",
+          "label": "扣款金额",
+          "kind": "money",
+          "required": true,
+          "placeholder": "0.00",
+          "validation": {
+            "min": 0.01,
+            "message": "金额必须大于 0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "类型",
+      "children": [
+        {
+          "type": "iconGrid",
+          "sourceId": "ledger_categories_grid",
+          "selectedInputId": "category",
+          "iconInputId": "categoryEmoji",
+          "columns": 5,
+          "maxItems": 19,
+          "collapsedRows": 3,
+          "manageLabel": "管理分类",
+          "manageAction": {
+            "type": "navigate",
+            "pageId": "category-manage"
+          },
+          "emptyTitle": "暂无类型",
+          "emptyMessage": "点击“自定义”新建类型。"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "扣款时间",
+      "children": [
+        {
+          "type": "chips",
+          "id": "cycle",
+          "label": "扣款周期",
+          "defaultValue": "monthly",
+          "options": [
+            {
+              "label": "每周",
+              "value": "weekly"
+            },
+            {
+              "label": "每月",
+              "value": "monthly"
+            },
+            {
+              "label": "每季度",
+              "value": "quarterly"
+            },
+            {
+              "label": "每年",
+              "value": "yearly"
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "datePicker",
+              "id": "nextBillingOn",
+              "placeholder": "下次扣款日期",
+              "defaultToday": false
+            },
+            {
+              "type": "timePicker",
+              "id": "notifyTime",
+              "label": "扣款时间",
+              "defaultValue": "09:00"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "input",
+      "id": "note",
+      "label": "备注",
+      "placeholder": "可选，例如套餐名称"
+    },
+    {
+      "type": "text",
+      "text": "到达扣款时间后自动记一笔支出并发送提醒；错过的周期会在下次打开记账时自动补齐。"
+    },
+    {
+      "type": "button",
+      "label": "保存续费订单",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.save_subscription"
+      }
+    }
+  ]
+}

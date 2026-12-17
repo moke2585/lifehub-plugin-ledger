@@ -7,11 +7,11 @@
 | 插件 ID | `com.lifehub.plugin.ledger` |
 | APK 包名 | `com.lifehub.plugin.ledger` |
 | Provider authority | `com.lifehub.plugin.ledger.provider` |
-| 版本 | 1.9.3（versionCode 8） |
+| 版本 | 1.10.0（versionCode 9） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 2（兼容导入 v1） |
-| 页面 | 15 |
-| 能力 | `ui.action`、`storage.private`、`notification.send` |
+| 页面 | 17 |
+| 能力 | `ui.action`、`storage.private`、`notification.send`、`notification.schedule` |
 | APK 协议 | v1（内联响应，不使用分片） |
 
 ## 功能
@@ -21,7 +21,8 @@
 - 统计：支出柱状图、分类环图、较上月、日均、最大单笔、Top 分类，可下钻到当日/当月/分类明细。
 - 预算：按月独立预算、结转三档（关闭/仅结余/双向）、分类预算，可批量应用到连续月份。
 - 存钱罐：目标金额、截止日期、月度计划与进度；手动存取、预算结余转入、使用存款核销支出；固定日自动存入与零钱攒入；存取不计入收支统计。
-- 借还台账：区分我借出（应收）与我借入（应付），还款可关联原借款并冲减剩余金额。
+- 关联账单：支持借出（待收回）、借入（待归还）、垫付（待报销）；收款、还款或报销可关联原账单并冲减剩余金额，兼容旧借还数据。
+- 自动续费：按类型、金额、扣款周期（周/月/季/年）与扣款时间管理续费订单；到期自动记一笔支出并提醒，错过周期在下次打开时自动补齐，支持暂停、恢复与删除。
 - 分类：编辑页 5 列分类网格，按使用频率排序；支持新建、改名、换图标与删除，删除后历史记录保留。
 - 搜索与筛选：顶栏搜索页、方向筛选、最近关键词。
 - 宿主集成：主页小组件“本月支出”“本月预算”“存钱罐”，全局搜索数据源 `ledger_search`。
@@ -40,8 +41,10 @@
 | `category-new` | 新建类型 |
 | `category-manage` | 分类管理 |
 | `category-edit` | 编辑分类 |
-| `loans` | 借还台账 |
-| `loan-match` | 关联借款 |
+| `loans` | 关联账单 |
+| `loan-match` | 选择关联账单 |
+| `subscriptions` | 自动续费 |
+| `subscription-edit` | 续费订单 |
 | `savings` | 存钱罐 |
 | `savings-detail` | 存钱罐详情 |
 | `savings-edit` | 新建/编辑存钱罐 |
@@ -62,7 +65,7 @@
 | `savings_transfers` | 存钱罐流水 |
 | `savings_months` | 已关闭月份的预算结算事实 |
 
-当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险；卸载 APK 会删除插件数据库，重新安装后可从宿主旧库再次迁移。
+当前 APK 形态使用插件自己的 SQLite，数据库不暴露给宿主；新增 `subscriptions` 集合保存自动续费订单（含 `nextBillingOn`、`notifyTime`、周期与最近扣款信息）。宿主备份通过 provider 的 `exportBackup` / `importBackup` 读写 `PluginDataSnapshot`。迁移成功后旧数据库保留作为回滚保险；卸载 APK 会删除插件数据库，重新安装后可从宿主旧库再次迁移。
 
 ## 仓库结构
 

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "pageId": "loan-match",
-  "title": "关联借款",
+  "title": "选择关联账单",
   "nodes": [
     {
       "type": "recordList",
       "sourceId": "ledger_loan_options",
-      "emptyTitle": "没有可关联的借款",
-      "emptyMessage": "先在借还台账记录一笔“借钱”，再来关联这笔还款。"
+      "emptyTitle": "没有可关联的账单",
+      "emptyMessage": "先在关联账单记录一笔借出、借入或垫付，再来关联这笔收款、还款或报销。"
     }
   ]
 }

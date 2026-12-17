@@ -74,12 +74,12 @@
     },
     {
       "type": "section",
-      "title": "借贷（仅“借钱”分类）",
+      "title": "关联账单（借钱 / 垫付）",
       "children": [
         {
           "type": "chips",
           "id": "loanKind",
-          "label": "借贷方向",
+          "label": "类型",
           "options": [
             {
               "label": "我借出",
@@ -88,14 +88,18 @@
             {
               "label": "我借入",
               "value": "borrow"
+            },
+            {
+              "label": "我垫付",
+              "value": "advance"
             }
           ]
         },
         {
           "type": "input",
           "id": "counterparty",
-          "label": "借贷对方",
-          "placeholder": "例如：张三"
+          "label": "对方",
+          "placeholder": "例如：张三 / 公司"
         }
       ]
     },

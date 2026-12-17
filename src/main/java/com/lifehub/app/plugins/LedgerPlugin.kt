@@ -23,6 +23,9 @@ import com.lifehub.pluginapi.PluginBar
 import com.lifehub.pluginapi.PluginConfirmDialog
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataHandler
+import com.lifehub.pluginapi.PluginSchedule
+import com.lifehub.pluginapi.PluginScheduledNotification
+import com.lifehub.pluginapi.PluginScheduledTaskResult
 import com.lifehub.pluginapi.PluginSegment
 import com.lifehub.pluginapi.PluginStorage
 import kotlinx.serialization.Serializable
@@ -38,7 +41,10 @@ import kotlinx.serialization.json.put
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
@@ -141,6 +147,28 @@ internal data class SavingsTransfer(
     val requestId: String = "",
 )
 
+/** 自动续费订单；到期后自动生成一笔支出并提醒。 */
+@Serializable
+internal data class SubscriptionOrder(
+    val id: String,
+    val name: String,
+    val category: String,
+    val categoryEmoji: String = "",
+    val amountMinor: Long,
+    /** weekly / monthly / quarterly / yearly。 */
+    val cycle: String = "monthly",
+    /** 下次扣款日期 YYYY-MM-DD。 */
+    val nextBillingOn: String,
+    /** 扣款/提醒时间 HH:mm。 */
+    val notifyTime: String = "09:00",
+    val note: String = "",
+    val enabled: Boolean = true,
+    /** 最近一次自动记账对应的扣款日期。 */
+    val lastChargedOn: String = "",
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 /** 已关闭月份的预算结算事实；id 为 YYYY-MM。 */
 @Serializable
 internal data class SavingsMonth(
@@ -172,6 +200,7 @@ object LedgerPlugin : PluginModule {
     const val SOURCE_CATEGORY_MANAGE: String = "ledger_category_manage"
     const val SOURCE_LOANS: String = "ledger_loans"
     const val SOURCE_LOAN_OPTIONS: String = "ledger_loan_options"
+    const val SOURCE_SUBSCRIPTIONS: String = "ledger_subscriptions"
     const val SOURCE_SAVINGS: String = "ledger_savings"
     const val SOURCE_SAVINGS_DETAIL: String = "ledger_savings_detail"
 
@@ -181,8 +210,16 @@ object LedgerPlugin : PluginModule {
 
     const val LOAN_CATEGORY: String = "借钱"
     const val REPAY_CATEGORY: String = "还钱"
+    const val ADVANCE_CATEGORY: String = "垫付"
+    const val REIMBURSE_CATEGORY: String = "报销"
     const val LOAN_LEND: String = "lend"
     const val LOAN_BORROW: String = "borrow"
+    const val LOAN_ADVANCE: String = "advance"
+
+    internal const val CYCLE_WEEKLY: String = "weekly"
+    internal const val CYCLE_MONTHLY: String = "monthly"
+    internal const val CYCLE_QUARTERLY: String = "quarterly"
+    internal const val CYCLE_YEARLY: String = "yearly"
 
     private const val COLLECTION = "entries"
     private const val TRASH_COLLECTION = "entries_trash"
@@ -193,6 +230,7 @@ object LedgerPlugin : PluginModule {
     private const val SAVINGS_POT_COLLECTION = "savings_pots"
     private const val SAVINGS_TRANSFER_COLLECTION = "savings_transfers"
     private const val SAVINGS_MONTH_COLLECTION = "savings_months"
+    private const val SUBSCRIPTION_COLLECTION = "subscriptions"
     private const val PAGE_LIST = "list"
     private const val PAGE_EDIT = "edit"
     private const val PAGE_STATS = "stats"
@@ -200,6 +238,8 @@ object LedgerPlugin : PluginModule {
     private const val PAGE_BUDGET_CATEGORY = "budget-category"
     private const val PAGE_SEARCH = "search"
     private const val PAGE_LOANS = "loans"
+    private const val PAGE_SUBSCRIPTIONS = "subscriptions"
+    private const val PAGE_SUBSCRIPTION_EDIT = "subscription-edit"
     private const val PAGE_CATEGORY_PICK = "category-pick"
     private const val PAGE_CATEGORY_NEW = "category-new"
     private const val PAGE_CATEGORY_MANAGE = "category-manage"
@@ -219,6 +259,10 @@ object LedgerPlugin : PluginModule {
     private const val AI_RECEIPT_COLLECTION = "ai_receipts"
     private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
     private const val MAX_BUDGET_FORWARD_MONTHS = 36
+    private const val MAX_SUBSCRIPTIONS = 50
+    private const val MAX_SUBSCRIPTION_NAME_LENGTH = 40
+    private const val MAX_SUBSCRIPTION_NOTE_LENGTH = 200
+    private const val MAX_AUTO_CATCH_UP = 24
     private const val MAX_SAVINGS_POTS = 30
     private const val MAX_POT_NAME_LENGTH = 40
     private const val MAX_POT_EMOJI_LENGTH = 8
@@ -242,6 +286,7 @@ object LedgerPlugin : PluginModule {
     private const val CARRY_BOTH = "both"
     private val CARRY_MODES = setOf(CARRY_OFF, CARRY_POSITIVE, CARRY_BOTH)
     private val CARRY_DESTINATIONS = setOf(CARRY_DESTINATION_BUDGET, CARRY_DESTINATION_POT)
+    private val NOTIFY_TIME_PATTERN = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
 
     const val ACTION_SAVE: String = "$PLUGIN_ID.save"
     const val ACTION_SEARCH: String = "$PLUGIN_ID.search"
@@ -273,6 +318,15 @@ object LedgerPlugin : PluginModule {
     const val ACTION_SPEND_REDEEM: String = "$PLUGIN_ID.spend_redeem"
     const val ACTION_SET_ROUND_UP: String = "$PLUGIN_ID.set_round_up"
     const val ACTION_SET_SALARY_AUTO: String = "$PLUGIN_ID.set_salary_auto"
+    const val ACTION_SAVE_SUBSCRIPTION: String = "$PLUGIN_ID.save_subscription"
+    const val ACTION_TOGGLE_SUBSCRIPTION: String = "$PLUGIN_ID.toggle_subscription"
+    const val ACTION_DELETE_SUBSCRIPTION: String = "$PLUGIN_ID.delete_subscription"
+
+    val SCHEDULE_SYNC_ACTION_IDS: Set<String> = setOf(
+        ACTION_SAVE_SUBSCRIPTION,
+        ACTION_TOGGLE_SUBSCRIPTION,
+        ACTION_DELETE_SUBSCRIPTION,
+    )
 
     /** 常用分类的默认 Emoji；自定义分类可以覆盖。 */
     private val DEFAULT_CATEGORY_EMOJIS: Map<String, String> = linkedMapOf(
@@ -287,6 +341,8 @@ object LedgerPlugin : PluginModule {
         "工资" to "💰",
         LOAN_CATEGORY to "🤝",
         REPAY_CATEGORY to "🔁",
+        ADVANCE_CATEGORY to "🧾",
+        REIMBURSE_CATEGORY to "📮",
         "其他" to "📦",
     )
 
@@ -337,43 +393,57 @@ object LedgerPlugin : PluginModule {
         ACTION_SPEND_REDEEM to PluginActionHandler { context -> spendRedeem(context) },
         ACTION_SET_ROUND_UP to PluginActionHandler { context -> setRoundUp(context) },
         ACTION_SET_SALARY_AUTO to PluginActionHandler { context -> setSalaryAuto(context) },
+        ACTION_SAVE_SUBSCRIPTION to PluginActionHandler { context -> saveSubscription(context) },
+        ACTION_TOGGLE_SUBSCRIPTION to PluginActionHandler { context -> toggleSubscription(context) },
+        ACTION_DELETE_SUBSCRIPTION to PluginActionHandler { context -> deleteSubscription(context) },
     )
 
+    private fun dataHandler(
+        block: (PluginPageDataContext) -> PluginDataResult,
+    ): PluginPageDataHandler = PluginPageDataHandler { context ->
+        // 任何页面读取账目时顺带补齐已到期的自动续费，避免错过扣款日。
+        context.storage?.let { storage -> runCatching { processDueSubscriptions(storage) } }
+        block(context)
+    }
+
     override val dataHandlers: Map<String, PluginPageDataHandler> = mapOf(
-        dataSourceKey(PLUGIN_ID, SOURCE_ENTRIES) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_ENTRIES) to dataHandler { context ->
             loadEntries(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_SUMMARY) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_SUMMARY) to dataHandler { context ->
             loadSummary(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_INSIGHTS) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_INSIGHTS) to dataHandler { context ->
             loadInsights(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_BUDGET) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_BUDGET) to dataHandler { context ->
             loadBudget(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_SEARCH) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_SEARCH) to dataHandler { context ->
             searchAll(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORIES) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORIES) to dataHandler { context ->
             loadCategories(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_GRID) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_GRID) to dataHandler { context ->
             loadCategories(context, includeCreate = false)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_MANAGE) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_CATEGORY_MANAGE) to dataHandler { context ->
             loadCategoryManage(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_LOANS) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_LOANS) to dataHandler { context ->
             loadLoans(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_LOAN_OPTIONS) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_LOAN_OPTIONS) to dataHandler { context ->
             loadLoanOptions(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_SUBSCRIPTIONS) to dataHandler { context ->
+            loadSubscriptions(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS) to dataHandler { context ->
             loadSavings(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS_DETAIL) to PluginPageDataHandler { context ->
+        dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS_DETAIL) to dataHandler { context ->
             loadSavingsDetail(context)
         },
     )
@@ -687,7 +757,7 @@ object LedgerPlugin : PluginModule {
             .getOrElse { return PluginActionResult.Failure(it.message ?: "金额不合法") }
         var direction = runCatching { parseDirection(params["direction"]) }
             .getOrElse { return PluginActionResult.Failure(it.message ?: "收支方向不合法") }
-        val category = params["category"]?.trim().orEmpty()
+        var category = params["category"]?.trim().orEmpty()
         if (category.isBlank()) return PluginActionResult.Failure("分类不能为空")
         if (category.length > 40) return PluginActionResult.Failure("分类最多 40 个字")
         val categoryEmoji = params["categoryEmoji"]?.trim().orEmpty()
@@ -699,25 +769,41 @@ object LedgerPlugin : PluginModule {
 
         var loanKind = normalizeLoanKind(params["loanKind"])
         var counterparty = params["counterparty"]?.trim().orEmpty()
-        if (counterparty.length > 40) return PluginActionResult.Failure("借贷对方最多 40 个字")
+        if (counterparty.length > 40) return PluginActionResult.Failure("对方最多 40 个字")
         var linkId = params["linkId"]?.trim().orEmpty()
-        if (category == LOAN_CATEGORY) {
-            if (loanKind.isBlank()) {
-                return PluginActionResult.Failure("请选择借贷方向：我借出或我借入")
+        if (category == LOAN_CATEGORY || category == ADVANCE_CATEGORY) {
+            if (loanKind == LOAN_ADVANCE) {
+                category = ADVANCE_CATEGORY
+            } else if (loanKind != LOAN_LEND && loanKind != LOAN_BORROW) {
+                if (category == ADVANCE_CATEGORY) {
+                    loanKind = LOAN_ADVANCE
+                } else {
+                    return PluginActionResult.Failure(
+                        "请选择类型（借贷方向）：我借出、我借入或我垫付",
+                    )
+                }
             }
-            if (counterparty.isBlank()) return PluginActionResult.Failure("请填写借贷对方")
-            direction = if (loanKind == LOAN_LEND) "expense" else "income"
+            if (loanKind == LOAN_ADVANCE) {
+                if (counterparty.isBlank()) return PluginActionResult.Failure("请填写垫付对象")
+            } else if (counterparty.isBlank()) {
+                return PluginActionResult.Failure("请填写借贷对方")
+            }
+            direction = if (loanKind == LOAN_BORROW) "income" else "expense"
             linkId = ""
         } else if (linkId.isNotBlank()) {
-            val loan = storage.get(COLLECTION, linkId)?.let { record ->
+            val linked = storage.get(COLLECTION, linkId)?.let { record ->
                 runCatching { json.decodeFromString<LedgerEntry>(record.payload) }.getOrNull()
             }
-            if (loan == null || loan.category != LOAN_CATEGORY || loan.loanKind.isBlank()) {
-                return PluginActionResult.Failure("关联的借款不存在")
+            if (linked == null || !isLinkedRoot(linked)) {
+                return PluginActionResult.Failure("关联的账单不存在")
             }
-            loanKind = loan.loanKind
-            counterparty = loan.counterparty
-            direction = if (loanKind == LOAN_LEND) "income" else "expense"
+            loanKind = linked.loanKind
+            counterparty = linked.counterparty
+            category = settlementCategory(loanKind)
+            direction = if (loanKind == LOAN_BORROW) "expense" else "income"
+        } else if (category == REIMBURSE_CATEGORY) {
+            loanKind = LOAN_ADVANCE
+            direction = "income"
         } else {
             loanKind = ""
             counterparty = ""
@@ -1789,8 +1875,10 @@ object LedgerPlugin : PluginModule {
         val resolved = icon.ifBlank { oldEmoji }
 
         if (name != oldName) {
-            if (oldName == LOAN_CATEGORY || oldName == REPAY_CATEGORY) {
-                return PluginActionResult.Failure("借贷分类不能改名")
+            if (oldName == LOAN_CATEGORY || oldName == REPAY_CATEGORY ||
+                oldName == ADVANCE_CATEGORY || oldName == REIMBURSE_CATEGORY
+            ) {
+                return PluginActionResult.Failure("关联账单分类不能改名")
             }
             if (snapshot.names.contains(name) || name in registry.emojiByCategory) {
                 return PluginActionResult.Failure("分类「$name」已存在")
@@ -1833,8 +1921,10 @@ object LedgerPlugin : PluginModule {
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val name = context.request.params["name"]?.trim().orEmpty()
         if (name.isBlank()) return PluginActionResult.Failure("缺少分类名称")
-        if (name == LOAN_CATEGORY || name == REPAY_CATEGORY) {
-            return PluginActionResult.Failure("借贷分类不能删除")
+        if (name == LOAN_CATEGORY || name == REPAY_CATEGORY ||
+            name == ADVANCE_CATEGORY || name == REIMBURSE_CATEGORY
+        ) {
+            return PluginActionResult.Failure("关联账单分类不能删除")
         }
         val registry = readCategoryRegistry(storage)
         val emoji = (DEFAULT_CATEGORY_EMOJIS + registry.emojiByCategory)[name]
@@ -1910,10 +2000,18 @@ object LedgerPlugin : PluginModule {
         val remainingMinor: Long,
     )
 
+    private fun isLinkedRoot(entry: LedgerEntry): Boolean =
+        entry.linkId.isBlank() && entry.loanKind.isNotBlank() &&
+            (entry.category == LOAN_CATEGORY || entry.category == ADVANCE_CATEGORY)
+
+    private fun settlementCategory(loanKind: String): String =
+        if (loanKind == LOAN_ADVANCE) REIMBURSE_CATEGORY else REPAY_CATEGORY
+
+    private fun settlementEmoji(loanKind: String): String =
+        if (loanKind == LOAN_ADVANCE) "📮" else "🔁"
+
     private fun loanSummaries(entries: List<LedgerEntry>): List<LoanSummary> {
-        val loanEntries = entries.filter {
-            it.category == LOAN_CATEGORY && it.loanKind.isNotBlank()
-        }
+        val loanEntries = entries.filter { isLinkedRoot(it) }
         val loanIds = loanEntries.map { it.id }.toSet()
         val repaymentsByLoan = entries
             .filter { it.linkId.isNotBlank() && it.linkId in loanIds }
@@ -1941,16 +2039,18 @@ object LedgerPlugin : PluginModule {
         val loanIds = summaries.map { it.loan.id }.toSet()
         val outstandingLend = summaries
             .filter { it.loan.loanKind == LOAN_LEND && it.remainingMinor > 0L }
+        val outstandingAdvance = summaries
+            .filter { it.loan.loanKind == LOAN_ADVANCE && it.remainingMinor > 0L }
         val outstandingBorrow = summaries
             .filter { it.loan.loanKind == LOAN_BORROW && it.remainingMinor > 0L }
         val settled = summaries.filter { it.remainingMinor <= 0L }
-        val unlinkedRepayments = entries.filter { entry ->
-            entry.category == REPAY_CATEGORY &&
+        val unlinkedSettlements = entries.filter { entry ->
+            (entry.category == REPAY_CATEGORY || entry.category == REIMBURSE_CATEGORY) &&
                 (entry.linkId.isBlank() || entry.linkId !in loanIds)
         }
 
         val items = buildList {
-            fun addLoans(group: String, list: List<LoanSummary>, lend: Boolean) {
+            fun addLoans(group: String, list: List<LoanSummary>) {
                 val total = list.sumOf { it.remainingMinor }
                 list.sortedByDescending { it.loan.occurredOn }
                     .forEachIndexed { index, summary ->
@@ -1960,14 +2060,14 @@ object LedgerPlugin : PluginModule {
                                 groupTitle = group,
                                 groupTotal = if (index == 0) formatMinor(total) else "",
                                 emojiByCategory = emojiByCategory,
-                                lend = lend,
                             ),
                         )
                     }
             }
-            addLoans("待收回", outstandingLend, true)
-            addLoans("待归还", outstandingBorrow, false)
-            unlinkedRepayments
+            addLoans("待收回", outstandingLend)
+            addLoans("待报销", outstandingAdvance)
+            addLoans("待归还", outstandingBorrow)
+            unlinkedSettlements
                 .sortedWith(
                     compareByDescending<LedgerEntry> { it.occurredOn }
                         .thenByDescending { it.updatedAt },
@@ -1982,7 +2082,6 @@ object LedgerPlugin : PluginModule {
                         groupTitle = "已结清",
                         groupTotal = if (index == 0) "${settled.size} 笔" else "",
                         emojiByCategory = emojiByCategory,
-                        lend = summary.loan.loanKind == LOAN_LEND,
                     ),
                 )
             }
@@ -1997,18 +2096,44 @@ object LedgerPlugin : PluginModule {
                     tone = PluginDataTone.POSITIVE,
                 ),
                 PluginMetric(
+                    label = "待报销",
+                    value = formatMinor(outstandingAdvance.sumOf { it.remainingMinor }),
+                    tone = PluginDataTone.POSITIVE,
+                ),
+                PluginMetric(
                     label = "待归还",
                     value = formatMinor(outstandingBorrow.sumOf { it.remainingMinor }),
                     tone = PluginDataTone.NEGATIVE,
                 ),
                 PluginMetric(
                     label = "未结清",
-                    value = "${outstandingLend.size + outstandingBorrow.size} 笔",
+                    value = "${outstandingLend.size + outstandingAdvance.size + outstandingBorrow.size} 笔",
                 ),
             ),
-            emptyTitle = "还没有借还记录",
-            emptyMessage = "用上方按钮记录一笔借出或借入，还款会自动冲减余额。",
+            emptyTitle = "还没有关联账单",
+            emptyMessage = "用上方按钮记录一笔借出、借入或垫付，收款、还款或报销会自动冲减余额。",
         )
+    }
+
+    private fun loanKindLabel(kind: String): String = when (kind) {
+        LOAN_LEND -> "借出"
+        LOAN_BORROW -> "借入"
+        LOAN_ADVANCE -> "垫付"
+        else -> "关联"
+    }
+
+    private fun settlementVerb(kind: String): String = when (kind) {
+        LOAN_LEND -> "收款"
+        LOAN_BORROW -> "还款"
+        LOAN_ADVANCE -> "报销"
+        else -> "核销"
+    }
+
+    private fun pendingLabel(kind: String): String = when (kind) {
+        LOAN_LEND -> "待收"
+        LOAN_BORROW -> "待还"
+        LOAN_ADVANCE -> "待报销"
+        else -> "待结清"
     }
 
     private fun loanDataItem(
@@ -2016,19 +2141,26 @@ object LedgerPlugin : PluginModule {
         groupTitle: String,
         groupTotal: String,
         emojiByCategory: Map<String, String>,
-        lend: Boolean,
     ): PluginDataItem {
         val loan = summary.loan
+        val kind = loan.loanKind
         val name = loan.counterparty.ifBlank { "未填写对方" }
-        val title = if (lend) "借给 $name" else "向 $name 借"
+        val title = when (kind) {
+            LOAN_LEND -> "借给 $name"
+            LOAN_BORROW -> "向 $name 借"
+            LOAN_ADVANCE -> "为 $name 垫付"
+            else -> name
+        }
         val subtitle = buildString {
             append(loan.occurredOn)
             append(" · ")
-            append(if (lend) "借出 " else "借入 ")
+            append(loanKindLabel(kind))
+            append(" ")
             append(formatMinor(loan.amountMinor))
             if (summary.paidMinor > 0L) {
                 append(" · 已")
-                append(if (lend) "收 " else "还 ")
+                append(settlementVerb(kind))
+                append(" ")
                 append(formatMinor(summary.paidMinor))
             }
             if (summary.remainingMinor > 0L) {
@@ -2042,17 +2174,22 @@ object LedgerPlugin : PluginModule {
             title = title,
             subtitle = subtitle,
             trailing = if (outstanding) {
-                (if (lend) "待收 " else "待还 ") + formatMinor(summary.remainingMinor)
+                pendingLabel(kind) + " " + formatMinor(summary.remainingMinor)
             } else {
                 "已结清"
             },
-            leadingText = if (lend) "💸" else "📥",
+            leadingText = when (kind) {
+                LOAN_LEND -> "💸"
+                LOAN_BORROW -> "📥"
+                LOAN_ADVANCE -> "🧾"
+                else -> "🔗"
+            },
             groupTitle = groupTitle,
             groupTotal = groupTotal,
             tone = when {
                 !outstanding -> PluginDataTone.NEUTRAL
-                lend -> PluginDataTone.POSITIVE
-                else -> PluginDataTone.NEGATIVE
+                kind == LOAN_BORROW -> PluginDataTone.NEGATIVE
+                else -> PluginDataTone.POSITIVE
             },
             clickAction = PluginAction.Navigate(
                 PAGE_EDIT,
@@ -2061,10 +2198,10 @@ object LedgerPlugin : PluginModule {
             actions = if (outstanding) {
                 listOf(
                     PluginDataAction(
-                        label = if (lend) "记收款" else "记还款",
+                        label = "记" + settlementVerb(kind),
                         action = PluginAction.Navigate(
                             PAGE_EDIT,
-                            repaymentPrefill(loan, summary.remainingMinor),
+                            repaymentPrefill(loan, summary.remainingMinor, emojiByCategory),
                         ),
                     ),
                 )
@@ -2079,12 +2216,16 @@ object LedgerPlugin : PluginModule {
         emojiByCategory: Map<String, String>,
     ): PluginDataItem = PluginDataItem(
         id = entry.id,
-        title = REPAY_CATEGORY,
+        title = entry.category,
         subtitle = entry.occurredOn + " · " +
-            (entry.note.ifBlank { "未关联借款" }),
+            (entry.note.ifBlank { "未关联账单" }),
         trailing = formatAmount(entry),
-        leadingText = emojiByCategory[REPAY_CATEGORY] ?: "🔁",
-        groupTitle = "未关联的还款",
+        leadingText = emojiByCategory[entry.category] ?: settlementEmoji(entry.loanKind),
+        groupTitle = if (entry.category == REIMBURSE_CATEGORY) {
+            "未关联的报销"
+        } else {
+            "未关联的还款"
+        },
         tone = if (entry.direction == "income") {
             PluginDataTone.POSITIVE
         } else {
@@ -2096,7 +2237,7 @@ object LedgerPlugin : PluginModule {
         ),
         actions = listOf(
             PluginDataAction(
-                label = "关联借款",
+                label = "关联账单",
                 action = PluginAction.Navigate(
                     PAGE_LOAN_MATCH,
                     mapOf("repaymentId" to entry.id),
@@ -2105,18 +2246,22 @@ object LedgerPlugin : PluginModule {
         ),
     )
 
-    private fun repaymentPrefill(loan: LedgerEntry, remainingMinor: Long): Map<String, String> =
-        buildMap {
-            put("amount", plainAmount(remainingMinor))
-            put("direction", if (loan.loanKind == LOAN_LEND) "收入" else "支出")
-            put("category", REPAY_CATEGORY)
-            put("categoryEmoji", "🔁")
-            put("loanKind", loan.loanKind)
-            put("counterparty", loan.counterparty)
-            put("linkId", loan.id)
-            put("date", today().toString())
-            put("returnTo", "loans")
-        }
+    private fun repaymentPrefill(
+        loan: LedgerEntry,
+        remainingMinor: Long,
+        emojiByCategory: Map<String, String> = emptyMap(),
+    ): Map<String, String> = buildMap {
+        val settlement = settlementCategory(loan.loanKind)
+        put("amount", plainAmount(remainingMinor))
+        put("direction", if (loan.loanKind == LOAN_BORROW) "支出" else "收入")
+        put("category", settlement)
+        put("categoryEmoji", emojiByCategory[settlement] ?: settlementEmoji(loan.loanKind))
+        put("loanKind", loan.loanKind)
+        put("counterparty", loan.counterparty)
+        put("linkId", loan.id)
+        put("date", today().toString())
+        put("returnTo", "loans")
+    }
 
     private fun loadLoanOptions(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
@@ -2128,8 +2273,8 @@ object LedgerPlugin : PluginModule {
         val repaymentId = context.request.params["repaymentId"]?.trim().orEmpty()
         if (repaymentId.isBlank()) {
             return PluginDataResult(
-                emptyTitle = "请从借还台账进入",
-                emptyMessage = "在未关联的还款上点“关联借款”后再选择。",
+                emptyTitle = "请从关联账单进入",
+                emptyMessage = "在未关联的还款或报销上点“关联账单”后再选择。",
             )
         }
         val items = loanSummaries(readAllEntries(storage))
@@ -2137,17 +2282,30 @@ object LedgerPlugin : PluginModule {
             .sortedByDescending { it.loan.occurredOn }
             .map { summary ->
                 val loan = summary.loan
-                val lend = loan.loanKind == LOAN_LEND
                 val name = loan.counterparty.ifBlank { "未填写对方" }
                 PluginDataItem(
                     id = loan.id,
-                    title = if (lend) "借给 $name" else "向 $name 借",
+                    title = when (loan.loanKind) {
+                        LOAN_LEND -> "借给 $name"
+                        LOAN_BORROW -> "向 $name 借"
+                        LOAN_ADVANCE -> "为 $name 垫付"
+                        else -> name
+                    },
                     subtitle = "${loan.occurredOn} · " +
-                        (if (lend) "借出 " else "借入 ") +
+                        loanKindLabel(loan.loanKind) + " " +
                         formatMinor(loan.amountMinor),
                     trailing = "剩余 " + formatMinor(summary.remainingMinor),
-                    leadingText = if (lend) "💸" else "📥",
-                    tone = if (lend) PluginDataTone.POSITIVE else PluginDataTone.NEGATIVE,
+                    leadingText = when (loan.loanKind) {
+                        LOAN_LEND -> "💸"
+                        LOAN_BORROW -> "📥"
+                        LOAN_ADVANCE -> "🧾"
+                        else -> "🔗"
+                    },
+                    tone = if (loan.loanKind == LOAN_BORROW) {
+                        PluginDataTone.NEGATIVE
+                    } else {
+                        PluginDataTone.POSITIVE
+                    },
                     clickAction = PluginAction.Host(
                         ACTION_LINK_REPAYMENT,
                         mapOf("repaymentId" to repaymentId, "loanId" to loan.id),
@@ -2156,8 +2314,8 @@ object LedgerPlugin : PluginModule {
             }
         return PluginDataResult(
             items = items,
-            emptyTitle = "没有可关联的借款",
-            emptyMessage = "先记录一笔“借钱”，再来关联这笔还款。",
+            emptyTitle = "没有可关联的账单",
+            emptyMessage = "先在关联账单记录一笔借出、借入或垫付，再来关联这笔流水。",
         )
     }
 
@@ -2167,24 +2325,24 @@ object LedgerPlugin : PluginModule {
         val repaymentId = context.request.params["repaymentId"]?.trim().orEmpty()
         val loanId = context.request.params["loanId"]?.trim().orEmpty()
         if (repaymentId.isBlank() || loanId.isBlank()) {
-            return PluginActionResult.Failure("缺少还款或借款记录")
+            return PluginActionResult.Failure("缺少核销或关联账单记录")
         }
         val repaymentRecord = storage.get(COLLECTION, repaymentId)
-            ?: return PluginActionResult.Failure("还款记录不存在")
+            ?: return PluginActionResult.Failure("核销记录不存在")
         val repayment = runCatching {
             json.decodeFromString<LedgerEntry>(repaymentRecord.payload)
-        }.getOrNull() ?: return PluginActionResult.Failure("还款记录数据损坏")
+        }.getOrNull() ?: return PluginActionResult.Failure("核销记录数据损坏")
         val loanRecord = storage.get(COLLECTION, loanId)
-            ?: return PluginActionResult.Failure("借款记录不存在")
+            ?: return PluginActionResult.Failure("关联账单不存在")
         val loan = runCatching {
             json.decodeFromString<LedgerEntry>(loanRecord.payload)
-        }.getOrNull() ?: return PluginActionResult.Failure("借款记录数据损坏")
-        if (loan.category != LOAN_CATEGORY || loan.loanKind.isBlank()) {
-            return PluginActionResult.Failure("只能关联到“借钱”记录")
+        }.getOrNull() ?: return PluginActionResult.Failure("关联账单数据损坏")
+        if (!isLinkedRoot(loan)) {
+            return PluginActionResult.Failure("只能关联到借出、借入或垫付账单")
         }
         val updated = repayment.copy(
-            category = REPAY_CATEGORY,
-            direction = if (loan.loanKind == LOAN_LEND) "income" else "expense",
+            category = settlementCategory(loan.loanKind),
+            direction = if (loan.loanKind == LOAN_BORROW) "expense" else "income",
             loanKind = loan.loanKind,
             counterparty = loan.counterparty,
             linkId = loan.id,
@@ -2201,8 +2359,433 @@ object LedgerPlugin : PluginModule {
         when (raw?.trim()?.lowercase(Locale.ROOT)) {
             LOAN_LEND, "我借出", "借出" -> LOAN_LEND
             LOAN_BORROW, "我借入", "借入" -> LOAN_BORROW
+            LOAN_ADVANCE, "我垫付", "垫付" -> LOAN_ADVANCE
             else -> ""
         }
+
+    // ---- 自动续费订单 ----
+
+    private fun readSubscriptions(storage: PluginStorage): List<SubscriptionOrder> =
+        storage.readAllRecords(SUBSCRIPTION_COLLECTION).mapNotNull { record ->
+            runCatching { json.decodeFromString<SubscriptionOrder>(record.payload) }.getOrNull()
+        }
+
+    private fun normalizeCycle(raw: String?): String =
+        when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            CYCLE_WEEKLY, "每周", "周" -> CYCLE_WEEKLY
+            CYCLE_MONTHLY, "每月", "月" -> CYCLE_MONTHLY
+            CYCLE_QUARTERLY, "每季度", "每季", "季度", "季" -> CYCLE_QUARTERLY
+            CYCLE_YEARLY, "每年", "年" -> CYCLE_YEARLY
+            else -> ""
+        }
+
+    private fun cycleLabel(cycle: String): String = when (cycle) {
+        CYCLE_WEEKLY -> "每周"
+        CYCLE_QUARTERLY -> "每季度"
+        CYCLE_YEARLY -> "每年"
+        else -> "每月"
+    }
+
+    private fun normalizeNotifyTime(raw: String?): String? {
+        val input = raw?.trim().orEmpty().ifEmpty { "09:00" }
+        if (!NOTIFY_TIME_PATTERN.matches(input)) return null
+        val time = runCatching { LocalTime.parse(input) }.getOrNull() ?: return null
+        return "%02d:%02d".format(time.hour, time.minute)
+    }
+
+    private fun advanceBillingDate(date: LocalDate, cycle: String): LocalDate = when (cycle) {
+        CYCLE_WEEKLY -> date.plusWeeks(1)
+        CYCLE_QUARTERLY -> date.plusMonths(3)
+        CYCLE_YEARLY -> date.plusYears(1)
+        else -> date.plusMonths(1)
+    }
+
+    private fun dueAtMillis(order: SubscriptionOrder, zone: ZoneId): Long? {
+        val date = runCatching { LocalDate.parse(order.nextBillingOn) }.getOrNull() ?: return null
+        val time = runCatching { LocalTime.parse(order.notifyTime) }.getOrNull()
+            ?: LocalTime.of(9, 0)
+        return LocalDateTime.of(date, time).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    /**
+     * 补齐所有已到期（扣款时间 <= now）的启用订单：按扣款日期生成支出并推进到下一周期。
+     * 最多单次补齐 [MAX_AUTO_CATCH_UP] 期，超出时直接跳到下一个未来扣款日。
+     */
+    internal fun processDueSubscriptions(
+        storage: PluginStorage,
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<LedgerEntry> {
+        val charged = mutableListOf<LedgerEntry>()
+        val result = runCatching {
+            storage.transaction {
+                // 必须在事务内读取订单：多个数据源并发加载时，后进入事务的请求会看到
+                // 已推进的 nextBillingOn，避免同一期重复自动记账。
+                val orders = readSubscriptions(storage)
+                orders.filter { it.enabled }.forEach { order ->
+                    var current = order
+                    var generated = 0
+                    while (generated < MAX_AUTO_CATCH_UP) {
+                        val dueAt = dueAtMillis(current, zone) ?: break
+                        if (dueAt > nowMillis) break
+                        val chargedOn = current.nextBillingOn
+                        val now = System.currentTimeMillis()
+                        val note = buildString {
+                            append("自动续费·")
+                            append(current.name)
+                            if (current.note.isNotBlank()) {
+                                append(" · ")
+                                append(current.note)
+                            }
+                        }
+                        val entry = LedgerEntry(
+                            id = UUID.randomUUID().toString(),
+                            amountMinor = current.amountMinor,
+                            direction = "expense",
+                            category = current.category,
+                            occurredOn = chargedOn,
+                            note = note,
+                            createdAt = now,
+                            updatedAt = now,
+                        )
+                        storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+                        charged += entry
+                        current = current.copy(
+                            nextBillingOn = advanceBillingDate(
+                                LocalDate.parse(chargedOn),
+                                current.cycle,
+                            ).toString(),
+                            lastChargedOn = chargedOn,
+                            updatedAt = now,
+                        )
+                        generated += 1
+                    }
+                    while (true) {
+                        val dueAt = dueAtMillis(current, zone) ?: break
+                        if (dueAt > nowMillis) break
+                        val nextDate = runCatching { LocalDate.parse(current.nextBillingOn) }
+                            .getOrNull() ?: break
+                        current = current.copy(
+                            nextBillingOn = advanceBillingDate(nextDate, current.cycle).toString(),
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    }
+                    if (current != order) {
+                        storage.update(
+                            SUBSCRIPTION_COLLECTION,
+                            order.id,
+                            json.encodeToString(current),
+                        )
+                    }
+                }
+            }
+        }
+        result.exceptionOrNull()?.let { return emptyList() }
+        return charged
+    }
+
+    fun querySchedule(
+        storage: PluginStorage,
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
+    ): PluginSchedule {
+        val next = readSubscriptions(storage)
+            .filter { it.enabled }
+            .mapNotNull { dueAtMillis(it, zone) }
+            .minOrNull() ?: return PluginSchedule(enabled = false)
+        return PluginSchedule(enabled = true, nextRunAt = next)
+    }
+
+    fun runScheduledTask(
+        storage: PluginStorage,
+        firedAtMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): PluginScheduledTaskResult {
+        val charged = processDueSubscriptions(storage, firedAtMillis, zone)
+        val nextRunAt = readSubscriptions(storage)
+            .filter { it.enabled }
+            .mapNotNull { dueAtMillis(it, zone) }
+            .minOrNull() ?: 0L
+        if (charged.isEmpty()) {
+            return PluginScheduledTaskResult(notification = null, nextRunAt = nextRunAt)
+        }
+        val totalMinor = charged.sumOf { it.amountMinor }
+        val names = charged.map { it.note.removePrefix("自动续费·").substringBefore(" · ") }
+            .distinct()
+        val nameSummary = when {
+            names.isEmpty() -> "自动续费"
+            names.size == 1 -> names.first()
+            else -> "${names.first()} 等 ${names.size} 个订单"
+        }
+        val title = "自动续费已自动记账"
+        val body = if (charged.size == 1) {
+            "$nameSummary ${formatMinor(totalMinor)}，已自动记入支出"
+        } else {
+            "$nameSummary 共 ${charged.size} 笔，合计 ${formatMinor(totalMinor)}，已自动记入支出"
+        }
+        return PluginScheduledTaskResult(
+            notification = PluginScheduledNotification(title = title, body = body),
+            nextRunAt = nextRunAt,
+        )
+    }
+
+    private fun formatMonthDay(raw: String): String =
+        runCatching { LocalDate.parse(raw) }.getOrNull()
+            ?.let { "${it.monthValue}月${it.dayOfMonth}日" }
+            ?: raw
+
+    private fun monthlyEquivalentMinor(amountMinor: Long, cycle: String): Long {
+        val periods = when (cycle) {
+            CYCLE_WEEKLY -> 52
+            CYCLE_QUARTERLY -> 4
+            CYCLE_YEARLY -> 1
+            else -> 12
+        }
+        return BigDecimal.valueOf(amountMinor)
+            .multiply(BigDecimal.valueOf(periods.toLong()))
+            .divide(BigDecimal.valueOf(12L), 0, RoundingMode.HALF_UP)
+            .longValueExact()
+    }
+
+    private fun subscriptionParams(
+        order: SubscriptionOrder,
+        emojiByCategory: Map<String, String>,
+    ): Map<String, String> = buildMap {
+        put("id", order.id)
+        put("name", order.name)
+        put("category", order.category)
+        put(
+            "categoryEmoji",
+            order.categoryEmoji.ifBlank {
+                emojiByCategory[order.category] ?: categoryEmoji(order.category)
+            },
+        )
+        put("amount", plainAmount(order.amountMinor))
+        put("cycle", order.cycle)
+        put("nextBillingOn", order.nextBillingOn)
+        put("notifyTime", order.notifyTime)
+        if (order.note.isNotBlank()) put("note", order.note)
+    }
+
+    private fun loadSubscriptions(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage ?: return PluginDataResult(
+            emptyTitle = "无法加载",
+            emptyMessage = "插件未获得私有存储授权",
+            isError = true,
+        )
+        val emojiByCategory = categoryEmojiMap(storage)
+        val orders = readSubscriptions(storage).sortedWith(
+            compareBy<SubscriptionOrder> { !it.enabled }
+                .thenBy { it.nextBillingOn }
+                .thenBy { it.name },
+        )
+        val active = orders.filter { it.enabled }
+        val monthlyMinor = active.sumOf { monthlyEquivalentMinor(it.amountMinor, it.cycle) }
+        val next = active.minByOrNull { it.nextBillingOn }
+        val items = orders.map { order ->
+            val emoji = order.categoryEmoji.ifBlank {
+                emojiByCategory[order.category] ?: categoryEmoji(order.category)
+            }
+            val subtitle = buildString {
+                append(order.category)
+                append(" · ")
+                append(cycleLabel(order.cycle))
+                append(" · 下次 ")
+                append(formatMonthDay(order.nextBillingOn))
+                append(" ")
+                append(order.notifyTime)
+            }
+            val footer = buildString {
+                if (!order.enabled) append("已暂停")
+                if (order.lastChargedOn.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append("上次扣款 ${formatMonthDay(order.lastChargedOn)}")
+                }
+                if (order.note.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(order.note)
+                }
+            }
+            PluginDataItem(
+                id = order.id,
+                title = order.name,
+                subtitle = subtitle,
+                trailing = formatMinor(order.amountMinor),
+                leadingText = emoji,
+                groupTitle = if (order.enabled) "生效中" else "已暂停",
+                footer = footer,
+                badge = if (order.enabled) "自动续费" else "已暂停",
+                clickAction = PluginAction.Navigate(
+                    PAGE_SUBSCRIPTION_EDIT,
+                    subscriptionParams(order, emojiByCategory),
+                ),
+                actions = listOf(
+                    PluginDataAction(
+                        label = if (order.enabled) "暂停" else "恢复",
+                        action = PluginAction.Host(
+                            ACTION_TOGGLE_SUBSCRIPTION,
+                            mapOf(
+                                "id" to order.id,
+                                "enabled" to (!order.enabled).toString(),
+                            ),
+                        ),
+                    ),
+                    PluginDataAction(
+                        label = "删除",
+                        action = PluginAction.Host(
+                            ACTION_DELETE_SUBSCRIPTION,
+                            mapOf("id" to order.id),
+                            confirm = PluginConfirmDialog(
+                                title = "删除续费订单",
+                                message = "删除「${order.name}」后不再自动记账，已生成的记录会保留。",
+                                confirmLabel = "删除",
+                                cancelLabel = "取消",
+                            ),
+                        ),
+                    ),
+                ),
+                actionsInMenu = true,
+            )
+        }
+        return PluginDataResult(
+            items = items,
+            metrics = listOf(
+                PluginMetric(label = "生效订单", value = "${active.size} 个"),
+                PluginMetric(label = "每月约", value = formatMinor(monthlyMinor)),
+                PluginMetric(
+                    label = "下次扣款",
+                    value = next?.let { formatMonthDay(it.nextBillingOn) } ?: "—",
+                ),
+            ),
+            emptyTitle = "还没有自动续费订单",
+            emptyMessage = "新建一个续费订单，在扣款日自动记账并提醒你。",
+        )
+    }
+
+    private fun saveSubscription(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val params = context.request.params
+        val id = params["id"]?.trim().orEmpty()
+        val name = params["name"]?.trim().orEmpty()
+        if (name.isBlank()) return PluginActionResult.Failure("订单名称不能为空")
+        if (name.length > MAX_SUBSCRIPTION_NAME_LENGTH) {
+            return PluginActionResult.Failure("订单名称最多 $MAX_SUBSCRIPTION_NAME_LENGTH 个字")
+        }
+        val category = params["category"]?.trim().orEmpty()
+        if (category.isBlank()) return PluginActionResult.Failure("请选择续费类型")
+        if (category.length > 40) return PluginActionResult.Failure("类型最多 40 个字")
+        val categoryEmoji = params["categoryEmoji"]?.trim().orEmpty()
+        if (categoryEmoji.length > 8) return PluginActionResult.Failure("类型图标不合法")
+        val amountMinor = runCatching { parseAmount(params["amount"]) }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "金额不合法") }
+        val cycle = normalizeCycle(params["cycle"])
+            .ifBlank { return PluginActionResult.Failure("请选择扣款周期") }
+        val nextBillingOn = runCatching {
+            parseDate(params["nextBillingOn"]?.trim().orEmpty())
+        }.getOrElse { return PluginActionResult.Failure("请选择扣款日期") }.toString()
+        val notifyTime = normalizeNotifyTime(params["notifyTime"])
+            ?: return PluginActionResult.Failure("扣款时间格式应为 HH:mm")
+        val note = params["note"]?.trim().orEmpty()
+        if (note.length > MAX_SUBSCRIPTION_NOTE_LENGTH) {
+            return PluginActionResult.Failure("备注最多 $MAX_SUBSCRIPTION_NOTE_LENGTH 个字")
+        }
+        val existingOrders = readSubscriptions(storage)
+        val existing = id.takeIf { it.isNotBlank() }
+            ?.let { orderId -> existingOrders.firstOrNull { it.id == orderId } }
+        if (id.isNotBlank() && existing == null) {
+            return PluginActionResult.Failure("续费订单不存在")
+        }
+        if (existing == null && existingOrders.size >= MAX_SUBSCRIPTIONS) {
+            return PluginActionResult.Failure("最多只能创建 $MAX_SUBSCRIPTIONS 个续费订单")
+        }
+        val now = System.currentTimeMillis()
+        val order = if (existing == null) {
+            SubscriptionOrder(
+                id = "sub_${UUID.randomUUID()}",
+                name = name,
+                category = category,
+                categoryEmoji = categoryEmoji,
+                amountMinor = amountMinor,
+                cycle = cycle,
+                nextBillingOn = nextBillingOn,
+                notifyTime = notifyTime,
+                note = note,
+                enabled = true,
+                createdAt = now,
+                updatedAt = now,
+            )
+        } else {
+            existing.copy(
+                name = name,
+                category = category,
+                categoryEmoji = categoryEmoji,
+                amountMinor = amountMinor,
+                cycle = cycle,
+                nextBillingOn = nextBillingOn,
+                notifyTime = notifyTime,
+                note = note,
+                updatedAt = now,
+            )
+        }
+        return runCatching {
+            if (existing == null) {
+                storage.insert(SUBSCRIPTION_COLLECTION, json.encodeToString(order), order.id)
+            } else {
+                storage.update(SUBSCRIPTION_COLLECTION, order.id, json.encodeToString(order))
+            }
+            rememberCategory(storage, category, categoryEmoji)
+            PluginActionResult.Navigate(PAGE_SUBSCRIPTIONS)
+        }.getOrElse { error ->
+            PluginActionResult.Failure("续费订单保存失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun toggleSubscription(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["id"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少续费订单 ID")
+        val order = readSubscriptions(storage).firstOrNull { it.id == id }
+            ?: return PluginActionResult.Failure("续费订单不存在")
+        val enabled = context.request.params["enabled"]?.trim()?.toBooleanStrictOrNull()
+            ?: !order.enabled
+        return runCatching {
+            storage.update(
+                SUBSCRIPTION_COLLECTION,
+                id,
+                json.encodeToString(order.copy(enabled = enabled, updatedAt = System.currentTimeMillis())),
+            )
+            PluginActionResult.Refresh(
+                message = if (enabled) "已恢复自动续费" else "已暂停自动续费",
+                sourceIds = listOf(SOURCE_SUBSCRIPTIONS),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("续费订单状态更新失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun deleteSubscription(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val id = context.request.params["id"]?.trim().orEmpty()
+        if (id.isBlank()) return PluginActionResult.Failure("缺少续费订单 ID")
+        val existing = readSubscriptions(storage).firstOrNull { it.id == id }
+            ?: return PluginActionResult.Failure("续费订单不存在")
+        return runCatching {
+            storage.delete(SUBSCRIPTION_COLLECTION, id)
+            if (context.request.pageId == PAGE_SUBSCRIPTION_EDIT) {
+                PluginActionResult.Navigate(PAGE_SUBSCRIPTIONS)
+            } else {
+                PluginActionResult.Refresh(
+                    message = "已删除续费订单「${existing.name}」",
+                    sourceIds = listOf(SOURCE_SUBSCRIPTIONS),
+                )
+            }
+        }.getOrElse { error ->
+            PluginActionResult.Failure("续费订单删除失败：${error.message ?: "未知错误"}")
+        }
+    }
 
     private fun entriesInPeriod(
         entries: List<LedgerEntry>,
@@ -3036,6 +3619,8 @@ object LedgerPlugin : PluginModule {
     private fun categoryEmoji(category: String): String = when {
         category.contains("借") -> "🤝"
         category.contains("还") -> "🔁"
+        category.contains("垫付") -> "🧾"
+        category.contains("报销") -> "📮"
         category.contains("餐") || category.contains("食") -> "🍜"
         category.contains("交通") -> "🚕"
         category.contains("购物") -> "🛍️"

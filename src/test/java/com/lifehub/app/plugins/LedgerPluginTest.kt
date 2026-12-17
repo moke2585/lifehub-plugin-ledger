@@ -12,6 +12,7 @@ import com.lifehub.pluginapi.PluginDataTone
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataRequest
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +21,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.TimeZone
 
 class LedgerPluginTest {
@@ -1028,7 +1031,7 @@ class LedgerPluginTest {
         val unlinked = loadLoans().items.first { it.id == repayment.id }
         assertEquals("未关联的还款", unlinked.groupTitle)
         val match = unlinked.actions.first()
-        assertEquals("关联借款", match.label)
+        assertEquals("关联账单", match.label)
         assertEquals(
             repayment.id,
             (match.action as PluginAction.Navigate).params["repaymentId"],
@@ -1744,6 +1747,304 @@ class LedgerPluginTest {
             TimeZone.setDefault(originalZone)
         }
     }
+
+    @Test
+    fun advanceBillSupportsReimbursementAndLinksToAdvance() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "300",
+                "direction" to "支出",
+                "category" to "垫付",
+                "counterparty" to "公司",
+                "date" to "2026-11-10",
+                "returnTo" to "loans",
+            ),
+        )
+        val advance = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").single().payload,
+        )
+        assertEquals("advance", advance.loanKind)
+        assertEquals("expense", advance.direction)
+        assertEquals("公司", advance.counterparty)
+
+        val before = loadLoans()
+        val item = before.items.single()
+        assertEquals("为 公司 垫付", item.title)
+        assertEquals("待报销 ¥300.00", item.trailing)
+        assertEquals("待报销", item.groupTitle)
+        assertEquals("¥300.00", before.metrics.first { it.label == "待报销" }.value)
+        val collect = item.actions.first()
+        assertEquals("记报销", collect.label)
+        val prefill = (collect.action as PluginAction.Navigate).params
+        assertEquals("报销", prefill["category"])
+        assertEquals("收入", prefill["direction"])
+        assertEquals(advance.id, prefill["linkId"])
+
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "120",
+                "direction" to "支出",
+                "category" to "报销",
+                "date" to "2026-11-12",
+                "linkId" to advance.id,
+                "returnTo" to "loans",
+            ),
+        )
+        val reimbursement = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").first { it.id != advance.id }.payload,
+        )
+        assertEquals("income", reimbursement.direction)
+        assertEquals("报销", reimbursement.category)
+        assertEquals("advance", reimbursement.loanKind)
+        assertEquals("公司", reimbursement.counterparty)
+        assertEquals(advance.id, reimbursement.linkId)
+
+        val after = loadLoans()
+        assertEquals("待报销 ¥180.00", after.items.single().trailing)
+        assertEquals("¥180.00", after.metrics.first { it.label == "待报销" }.value)
+    }
+
+    @Test
+    fun unlinkedReimbursementCanBeMatchedToAdvance() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "90",
+                "direction" to "支出",
+                "category" to "垫付",
+                "counterparty" to "项目组",
+                "date" to "2026-11-08",
+            ),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "40",
+                "direction" to "收入",
+                "category" to "报销",
+                "date" to "2026-11-09",
+            ),
+        )
+        val advance = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").first { it.payload.contains("\"advance\"") }.payload,
+        )
+        val reimbursement = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").first { it.payload.contains("\"报销\"") }.payload,
+        )
+
+        val unlinked = loadLoans().items.first { it.id == reimbursement.id }
+        assertEquals("未关联的报销", unlinked.groupTitle)
+        assertEquals("关联账单", unlinked.actions.first().label)
+
+        val options = loadLoanOptions(reimbursement.id)
+        assertEquals("为 项目组 垫付", options.items.single().title)
+
+        val result = handle(
+            LedgerPlugin.ACTION_LINK_REPAYMENT,
+            mapOf("repaymentId" to reimbursement.id, "loanId" to advance.id),
+        )
+        assertTrue(result is PluginActionResult.Navigate)
+        val linked = Json.decodeFromString<LedgerEntry>(
+            storage.get("entries", reimbursement.id)!!.payload,
+        )
+        assertEquals(advance.id, linked.linkId)
+        assertEquals("报销", linked.category)
+        assertEquals("income", linked.direction)
+        assertEquals("待报销 ¥50.00", loadLoans().items.single().trailing)
+    }
+
+    @Test
+    fun subscriptionAutoChargesAndReschedules() {
+        val saved = handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "视频会员",
+                "category" to "娱乐",
+                "categoryEmoji" to "🎮",
+                "amount" to "25",
+                "cycle" to "monthly",
+                "nextBillingOn" to "2027-02-20",
+                "notifyTime" to "09:00",
+                "note" to "月度套餐",
+            ),
+        )
+        assertTrue(saved is PluginActionResult.Navigate)
+        assertEquals("subscriptions", (saved as PluginActionResult.Navigate).pageId)
+
+        val order = Json.decodeFromString<SubscriptionOrder>(
+            storage.list("subscriptions").single().payload,
+        )
+        assertEquals("monthly", order.cycle)
+        assertEquals(2500L, order.amountMinor)
+        assertEquals("2027-02-20", order.nextBillingOn)
+        assertTrue(order.enabled)
+
+        val list = loadSubscriptions()
+        assertEquals("1 个", list.metrics.first { it.label == "生效订单" }.value)
+        assertEquals("¥25.00", list.metrics.first { it.label == "每月约" }.value)
+        val item = list.items.single()
+        assertEquals("视频会员", item.title)
+        assertTrue(item.subtitle.contains("娱乐"))
+        assertTrue(item.subtitle.contains("每月"))
+        assertTrue(item.subtitle.contains("2月20日"))
+        assertEquals("¥25.00", item.trailing)
+        assertEquals(listOf("暂停", "删除"), item.actions.map { it.label })
+
+        val zone = ZoneId.of("Asia/Shanghai")
+        val dueAt = LocalDateTime.of(2027, 2, 20, 9, 0).atZone(zone).toInstant().toEpochMilli()
+        val schedule = LedgerPlugin.querySchedule(storage, zone, dueAt - 1000L)
+        assertTrue(schedule.enabled)
+        assertEquals(dueAt, schedule.nextRunAt)
+
+        val firedAt = dueAt + 5000L
+        val result = LedgerPlugin.runScheduledTask(storage, firedAt, zone)
+        assertNotNull(result.notification)
+        assertTrue(result.notification!!.title.contains("自动续费"))
+        assertTrue(result.notification!!.body.contains("视频会员"))
+        assertTrue(result.notification!!.body.contains("¥25.00"))
+        val charged = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").single().payload,
+        )
+        assertEquals("expense", charged.direction)
+        assertEquals("娱乐", charged.category)
+        assertEquals(2500L, charged.amountMinor)
+        assertEquals("2027-02-20", charged.occurredOn)
+        assertTrue(charged.note.contains("自动续费·视频会员"))
+        val updated = Json.decodeFromString<SubscriptionOrder>(
+            storage.get("subscriptions", order.id)!!.payload,
+        )
+        assertEquals("2027-03-20", updated.nextBillingOn)
+        assertEquals("2027-02-20", updated.lastChargedOn)
+        val nextDue = LocalDateTime.of(2027, 3, 20, 9, 0)
+            .atZone(zone).toInstant().toEpochMilli()
+        assertEquals(nextDue, result.nextRunAt)
+
+        // 同一周期重复回调不会重复记账。
+        val duplicate = LedgerPlugin.runScheduledTask(storage, firedAt + 1000L, zone)
+        assertEquals(null, duplicate.notification)
+        assertEquals(1, storage.count("entries"))
+    }
+
+    @Test
+    fun subscriptionCatchesUpMissedCyclesOnDataLoad() {
+        val now = System.currentTimeMillis()
+        val yesterday = LocalDate.now().minusDays(1).toString()
+        val order = SubscriptionOrder(
+            id = "sub_missed",
+            name = "云盘会员",
+            category = "娱乐",
+            amountMinor = 1500L,
+            cycle = LedgerPlugin.CYCLE_MONTHLY,
+            nextBillingOn = yesterday,
+            notifyTime = "00:00",
+            createdAt = now,
+            updatedAt = now,
+        )
+        storage.insert("subscriptions", Json.encodeToString(order), order.id)
+
+        val result = loadSubscriptions()
+
+        assertEquals("云盘会员", result.items.single().title)
+        assertEquals(1, storage.count("entries"))
+        val charged = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").single().payload,
+        )
+        assertEquals(yesterday, charged.occurredOn)
+        val updated = Json.decodeFromString<SubscriptionOrder>(
+            storage.get("subscriptions", order.id)!!.payload,
+        )
+        assertNotEquals(yesterday, updated.nextBillingOn)
+    }
+
+    @Test
+    fun rejectsSubscriptionWithoutTypeOrBillingDate() {
+        val missingType = handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "会员",
+                "amount" to "10",
+                "cycle" to "monthly",
+                "nextBillingOn" to "2027-01-01",
+            ),
+        )
+        assertTrue(missingType is PluginActionResult.Failure)
+        assertTrue((missingType as PluginActionResult.Failure).message.contains("类型"))
+
+        val missingDate = handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "会员",
+                "category" to "娱乐",
+                "amount" to "10",
+                "cycle" to "monthly",
+            ),
+        )
+        assertTrue(missingDate is PluginActionResult.Failure)
+        assertTrue((missingDate as PluginActionResult.Failure).message.contains("扣款日期"))
+
+        val badTime = handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "会员",
+                "category" to "娱乐",
+                "amount" to "10",
+                "cycle" to "monthly",
+                "nextBillingOn" to "2027-01-01",
+                "notifyTime" to "25:99",
+            ),
+        )
+        assertTrue(badTime is PluginActionResult.Failure)
+        assertEquals(0, storage.count("subscriptions"))
+    }
+
+    @Test
+    fun subscriptionCanBePausedAndDeleted() {
+        handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "停车费",
+                "category" to "交通",
+                "amount" to "80",
+                "cycle" to "monthly",
+                "nextBillingOn" to "2027-01-01",
+            ),
+        )
+        val id = Json.decodeFromString<SubscriptionOrder>(
+            storage.list("subscriptions").single().payload,
+        ).id
+
+        val paused = handle(
+            LedgerPlugin.ACTION_TOGGLE_SUBSCRIPTION,
+            mapOf("id" to id, "enabled" to "false"),
+        )
+        assertTrue(paused is PluginActionResult.Refresh)
+        assertFalse(
+            Json.decodeFromString<SubscriptionOrder>(
+                storage.get("subscriptions", id)!!.payload,
+            ).enabled,
+        )
+        assertFalse(LedgerPlugin.querySchedule(storage).enabled)
+
+        val deleted = handle(LedgerPlugin.ACTION_DELETE_SUBSCRIPTION, mapOf("id" to id))
+        assertTrue(deleted is PluginActionResult.Refresh)
+        assertEquals(0, storage.count("subscriptions"))
+    }
+
+    private fun loadSubscriptions(): PluginDataResult =
+        LedgerPlugin.dataHandlers
+            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_SUBSCRIPTIONS))
+            .load(
+                PluginPageDataContext(
+                    request = PluginPageDataRequest(
+                        pluginId = LedgerPlugin.PLUGIN_ID,
+                        pageId = "subscriptions",
+                        sourceId = LedgerPlugin.SOURCE_SUBSCRIPTIONS,
+                    ),
+                    storage = storage,
+                ),
+            )
 
     /** 预算相关断言按真实当前月计算，避免跨月后与固定锚点不一致。 */
     private fun currentMonthParams(): Map<String, String> =

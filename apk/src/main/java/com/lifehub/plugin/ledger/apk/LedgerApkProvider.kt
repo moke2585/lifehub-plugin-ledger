@@ -25,6 +25,7 @@ import com.lifehub.pluginapi.PluginApkProtocol
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataRequest
 import com.lifehub.pluginapi.PluginPathRules
+import com.lifehub.pluginapi.PluginScheduledTaskRequest
 import com.lifehub.pluginapi.PluginToolSchemaValidator
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -87,6 +88,9 @@ class LedgerApkProvider : ContentProvider() {
                             },
                         ),
                     )
+                    if (request.actionId in LedgerPlugin.SCHEDULE_SYNC_ACTION_IDS) {
+                        HostScheduleClient.requestSync(requireNotNull(context), callerPackage)
+                    }
                     jsonBundle(json.encodeToString(result))
                 }
 
@@ -163,6 +167,21 @@ class LedgerApkProvider : ContentProvider() {
                         putBoolean(PluginApkProtocol.KEY_OK, true)
                         putInt(KEY_RECORD_COUNT, count)
                     }
+                }
+
+                PluginApkProtocol.METHOD_SCHEDULE -> jsonBundle(
+                    json.encodeToString(LedgerPlugin.querySchedule(storage)),
+                )
+
+                PluginApkProtocol.METHOD_SCHEDULED_TASK -> {
+                    val request = json.decodeFromString<PluginScheduledTaskRequest>(
+                        arg ?: return errorBundle("缺少定时任务请求"),
+                    )
+                    jsonBundle(
+                        json.encodeToString(
+                            LedgerPlugin.runScheduledTask(storage, request.firedAt),
+                        ),
+                    )
                 }
 
                 else -> errorBundle("未知 provider 方法：$method")

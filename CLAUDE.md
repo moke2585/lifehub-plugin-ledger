@@ -8,9 +8,9 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.ledger`
 - Provider authority：`com.lifehub.plugin.ledger.provider`
-- 版本 1.9.3（versionCode 8），数据 schema 2
-- 页面 15，AI 工具 3
-- 能力：`ui.action`、`storage.private`、`notification.send`
+- 版本 1.10.0（versionCode 9），数据 schema 2
+- 页面 17，AI 工具 3
+- 能力：`ui.action`、`storage.private`、`notification.send`、`notification.schedule`
 - APK 协议 v1（内联，不使用分片）
 
 ## 模块与关键文件
@@ -45,8 +45,9 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 | `savings_pots` | 存钱罐目标与进度 |
 | `savings_transfers` | 存钱罐转入/取出流水 |
 | `savings_months` | 存钱罐月度结转记录 |
+| `subscriptions` | 自动续费订单与下次扣款时间 |
 
-APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。旧内置库由宿主 `LedgerApkMigration` 读取并导入，插件本身不读宿主数据库。
+APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。关联账单使用 `entries.loanKind`（lend/borrow/advance）与 `linkId` 关联核销；自动续费到期会在数据读取或宿主定时回调（`querySchedule` / `runScheduledTask`）时生成支出并推进下次扣款日。旧内置库由宿主 `LedgerApkMigration` 读取并导入，插件本身不读宿主数据库。
 
 ## 构建与测试
 

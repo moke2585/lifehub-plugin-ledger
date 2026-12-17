@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "pageId": "loans",
-  "title": "借还台账",
+  "title": "关联账单",
   "topBarActions": [
     {
       "icon": "add",
-      "contentDescription": "记一笔借还",
+      "contentDescription": "记一笔关联账单",
       "action": {
         "type": "navigate",
         "pageId": "edit",
@@ -30,7 +30,7 @@
           "children": [
             {
               "type": "button",
-              "label": "我借出了",
+              "label": "我借出",
               "emphasis": "secondary",
               "action": {
                 "type": "navigate",
@@ -45,7 +45,7 @@
             },
             {
               "type": "button",
-              "label": "我借入了",
+              "label": "我借入",
               "emphasis": "secondary",
               "action": {
                 "type": "navigate",
@@ -61,16 +61,31 @@
           ]
         },
         {
+          "type": "button",
+          "label": "我垫付了",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "edit",
+            "params": {
+              "category": "垫付",
+              "loanKind": "advance",
+              "direction": "支出",
+              "returnTo": "loans"
+            }
+          }
+        },
+        {
           "type": "text",
-          "text": "“我借出”是对方欠我，“我借入”是我欠对方。"
+          "text": "借出和垫付是对方欠我，借入是我欠对方；收款、还款或报销可关联原账单冲减余额。"
         }
       ],
       "secondary": [
         {
           "type": "recordList",
           "sourceId": "ledger_loans",
-          "emptyTitle": "还没有借还记录",
-          "emptyMessage": "用上方按钮记录一笔借出或借入，还款会自动冲减余额。"
+          "emptyTitle": "还没有关联账单",
+          "emptyMessage": "用上方按钮记录一笔借出、借入或垫付，后续收款、还款或报销会自动冲减余额。"
         }
       ]
     }
