@@ -104,33 +104,49 @@
       ]
     },
     {
-      "type": "button",
+      "type": "chips",
+      "id": "autoRenewEntry",
       "label": "自动续费订单",
-      "emphasis": "secondary",
+      "defaultValue": "false",
+      "options": [
+        {
+          "label": "管理续费订单",
+          "value": "true"
+        },
+        {
+          "label": "不管理",
+          "value": "false"
+        }
+      ],
       "action": {
         "type": "navigate",
         "pageId": "subscriptions"
       }
     },
     {
-      "type": "button",
-      "label": "保存",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.save"
-      }
-    },
-    {
-      "type": "button",
-      "label": "保存并再记一笔",
-      "emphasis": "secondary",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.save",
-        "params": {
-          "mode": "continue"
+      "type": "row",
+      "children": [
+        {
+          "type": "button",
+          "label": "保存并再记一笔",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.save",
+            "params": {
+              "mode": "continue"
+            }
+          }
+        },
+        {
+          "type": "button",
+          "label": "保存",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.save"
+          }
         }
-      }
+      ]
     }
   ]
 }
