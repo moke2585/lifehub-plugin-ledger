@@ -7,7 +7,7 @@
 | 插件 ID | `com.lifehub.plugin.ledger` |
 | APK 包名 | `com.lifehub.plugin.ledger` |
 | Provider authority | `com.lifehub.plugin.ledger.provider` |
-| 版本 | 1.10.0（versionCode 9） |
+| 版本 | 1.11.0（versionCode 10） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 2（兼容导入 v1） |
 | 页面 | 17 |
