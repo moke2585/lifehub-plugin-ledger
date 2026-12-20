@@ -8,7 +8,7 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.ledger`
 - Provider authority：`com.lifehub.plugin.ledger.provider`
-- 版本 1.11.0（versionCode 10），数据 schema 2
+- 版本 1.11.1（versionCode 11），数据 schema 2
 - 页面 17，AI 工具 3
 - 能力：`ui.action`、`storage.private`、`notification.send`、`notification.schedule`
 - APK 协议 v1（内联，不使用分片）
