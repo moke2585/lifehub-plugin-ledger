@@ -100,6 +100,29 @@
       }
     },
     {
+      "type": "row",
+      "children": [
+        {
+          "type": "button",
+          "label": "周期记账",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "templates"
+          }
+        },
+        {
+          "type": "button",
+          "label": "设置与导出",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "settings"
+          }
+        }
+      ]
+    },
+    {
       "type": "recordList",
       "sourceId": "ledger_entries",
       "emptyTitle": "暂无记账记录",

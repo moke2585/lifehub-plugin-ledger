@@ -41,6 +41,42 @@
               "defaultToday": true
             }
           ]
+        },
+        {
+          "type": "chips",
+          "id": "currency",
+          "label": "币种",
+          "defaultValue": "CNY",
+          "options": [
+            {
+              "label": "CNY 人民币",
+              "value": "CNY"
+            },
+            {
+              "label": "USD 美元",
+              "value": "USD"
+            },
+            {
+              "label": "EUR 欧元",
+              "value": "EUR"
+            },
+            {
+              "label": "JPY 日元",
+              "value": "JPY"
+            },
+            {
+              "label": "HKD 港币",
+              "value": "HKD"
+            },
+            {
+              "label": "GBP 英镑",
+              "value": "GBP"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "外币按设置页汇率折算为人民币计入汇总、统计与预算；明细保留原币金额。"
         }
       ]
     },
@@ -124,29 +160,24 @@
       }
     },
     {
-      "type": "row",
-      "children": [
-        {
-          "type": "button",
-          "label": "保存并再记一笔",
-          "emphasis": "secondary",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.ledger.save",
-            "params": {
-              "mode": "continue"
-            }
-          }
-        },
-        {
-          "type": "button",
-          "label": "保存",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.ledger.save"
-          }
+      "type": "button",
+      "label": "保存",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.save"
+      }
+    },
+    {
+      "type": "button",
+      "label": "保存并再记一笔",
+      "emphasis": "secondary",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.save",
+        "params": {
+          "mode": "continue"
         }
-      ]
+      }
     }
   ]
 }

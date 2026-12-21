@@ -88,6 +88,7 @@ kotlin {
 
 dependencies {
     implementation(project(":"))
+    implementation(libs.androidx.core.ktx)
     implementation("com.lifehub:plugin-api:$lifehubSdkVersion")
     implementation("com.lifehub:plugin-runtime:$lifehubSdkVersion")
     implementation(libs.kotlinx.serialization.json)

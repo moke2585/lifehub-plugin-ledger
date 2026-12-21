@@ -2,7 +2,7 @@
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
   "version": "1.11.1",
-  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，关联账单支持借出、借入、垫付与收款、还款、报销核销，自动续费订单到期自动记账并提醒，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
+  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，关联账单支持借出、借入、垫付与收款、还款、报销核销，自动续费订单与周期记账模板到期自动记账并提醒，预算使用达 80% 或超支时提醒；支持多币种录入并按设置汇率折算为人民币汇总，支持导出 CSV 通过系统分享，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
   "publisher": "LifeHub",
   "icon": "ledger",
   "art": {
@@ -23,11 +23,11 @@
     },
     {
       "id": "notification.send",
-      "reason": "存钱罐目标达成时发送系统通知"
+      "reason": "存钱罐目标达成、预算达到 80% 或超支时发送系统通知"
     },
     {
       "id": "notification.schedule",
-      "reason": "自动续费扣款日自动记账并发送提醒"
+      "reason": "自动续费与周期记账模板到期自动记账并发送提醒"
     }
   ],
   "entryPage": "list",
@@ -133,6 +133,24 @@
       "title": "存钱罐",
       "file": "pages/savings-edit.json",
       "fileV2": "pages-v2/savings-edit.json"
+    },
+    {
+      "id": "templates",
+      "title": "周期记账",
+      "file": "pages/templates.json",
+      "fileV2": "pages-v2/templates.json"
+    },
+    {
+      "id": "template-edit",
+      "title": "周期记账模板",
+      "file": "pages/template-edit.json",
+      "fileV2": "pages-v2/template-edit.json"
+    },
+    {
+      "id": "settings",
+      "title": "设置与导出",
+      "file": "pages/settings.json",
+      "fileV2": "pages-v2/settings.json"
     }
   ],
   "dataSchemaVersion": 2,

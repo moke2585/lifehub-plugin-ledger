@@ -45,6 +45,42 @@
               "defaultToday": true
             }
           ]
+        },
+        {
+          "type": "chips",
+          "id": "currency",
+          "label": "币种",
+          "defaultValue": "CNY",
+          "options": [
+            {
+              "label": "CNY 人民币",
+              "value": "CNY"
+            },
+            {
+              "label": "USD 美元",
+              "value": "USD"
+            },
+            {
+              "label": "EUR 欧元",
+              "value": "EUR"
+            },
+            {
+              "label": "JPY 日元",
+              "value": "JPY"
+            },
+            {
+              "label": "HKD 港币",
+              "value": "HKD"
+            },
+            {
+              "label": "GBP 英镑",
+              "value": "GBP"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "外币按设置页汇率折算为人民币计入汇总、统计与预算；明细保留原币金额。"
         }
       ]
     },
@@ -196,6 +232,42 @@
                 "defaultToday": true
               }
             ]
+          },
+          {
+            "type": "chips",
+            "id": "currency",
+            "label": "币种",
+            "defaultValue": "CNY",
+            "options": [
+              {
+                "label": "CNY 人民币",
+                "value": "CNY"
+              },
+              {
+                "label": "USD 美元",
+                "value": "USD"
+              },
+              {
+                "label": "EUR 欧元",
+                "value": "EUR"
+              },
+              {
+                "label": "JPY 日元",
+                "value": "JPY"
+              },
+              {
+                "label": "HKD 港币",
+                "value": "HKD"
+              },
+              {
+                "label": "GBP 英镑",
+                "value": "GBP"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "外币按设置页汇率折算为人民币计入汇总、统计与预算；明细保留原币金额。"
           }
         ]
       },
@@ -229,12 +301,12 @@
       },
       {
         "type": "section",
-        "title": "借贷（仅“借钱”分类）",
+        "title": "关联账单（借钱 / 垫付）",
         "children": [
           {
             "type": "chips",
             "id": "loanKind",
-            "label": "借贷方向",
+            "label": "类型",
             "options": [
               {
                 "label": "我借出",
@@ -243,16 +315,40 @@
               {
                 "label": "我借入",
                 "value": "borrow"
+              },
+              {
+                "label": "我垫付",
+                "value": "advance"
               }
             ]
           },
           {
             "type": "input",
             "id": "counterparty",
-            "label": "借贷对方",
-            "placeholder": "例如：张三"
+            "label": "对方",
+            "placeholder": "例如：张三 / 公司"
           }
         ]
+      },
+      {
+        "type": "chips",
+        "id": "autoRenewEntry",
+        "label": "自动续费订单",
+        "defaultValue": "false",
+        "options": [
+          {
+            "label": "管理续费订单",
+            "value": "true"
+          },
+          {
+            "label": "不管理",
+            "value": "false"
+          }
+        ],
+        "action": {
+          "type": "navigate",
+          "pageId": "subscriptions"
+        }
       },
       {
         "type": "button",

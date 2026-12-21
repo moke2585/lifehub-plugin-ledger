@@ -46,4 +46,22 @@ class HostScheduleClientTest {
 
         assertNull(HostScheduleClient.selectHostAuthority(providers, "com.lifehub.app"))
     }
+
+    @Test
+    fun resolvesHostPackageAndAuthorityTogether() {
+        val providers = listOf(
+            "com.lifehub.app" to "com.lifehub.app.hostapi",
+            "com.lifehub.app.debug" to "com.lifehub.app.debug.hostapi",
+        )
+
+        assertEquals(
+            HostProvider("com.lifehub.app.debug", "com.lifehub.app.debug.hostapi"),
+            HostScheduleClient.selectHost(providers, "com.lifehub.app.debug"),
+        )
+        assertEquals(
+            HostProvider("com.lifehub.app", "com.lifehub.app.hostapi"),
+            HostScheduleClient.selectHost(providers, "com.example.caller"),
+        )
+        assertNull(HostScheduleClient.selectHost(listOf("com.example.other" to "x"), null))
+    }
 }

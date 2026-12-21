@@ -102,6 +102,29 @@
             "type": "host",
             "actionId": "com.lifehub.plugin.ledger.filter"
           }
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "周期记账",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "templates"
+              }
+            },
+            {
+              "type": "button",
+              "label": "设置与导出",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "settings"
+              }
+            }
+          ]
         }
       ],
       "secondary": [

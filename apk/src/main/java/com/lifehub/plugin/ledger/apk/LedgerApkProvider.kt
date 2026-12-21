@@ -43,8 +43,21 @@ class LedgerApkProvider : ContentProvider() {
     private lateinit var storage: LedgerApkStorage
     private val json = PluginApkProtocol.json
 
+    /** 最近一次已通过校验的调用方包名，用于选择宿主 provider 代发分享。 */
+    @Volatile
+    private var lastCallerPackage: String? = null
+
     override fun onCreate(): Boolean {
         storage = LedgerApkStorage(requireNotNull(context))
+        LedgerPlugin.csvExportHandler = { fileName, csv, entryCount ->
+            CsvShareExporter.shareCsv(
+                context = requireNotNull(context),
+                hostPackage = lastCallerPackage,
+                fileName = fileName,
+                csv = csv,
+                entryCount = entryCount,
+            )
+        }
         return true
     }
 
@@ -53,6 +66,7 @@ class LedgerApkProvider : ContentProvider() {
         if (!isTrustedCaller(callerPackage)) {
             return errorBundle("未授权的调用方")
         }
+        lastCallerPackage = callerPackage
         return try {
             when (method) {
                 PluginApkProtocol.METHOD_VERSION -> Bundle().apply {
@@ -91,6 +105,9 @@ class LedgerApkProvider : ContentProvider() {
                     if (request.actionId in LedgerPlugin.SCHEDULE_SYNC_ACTION_IDS) {
                         HostScheduleClient.requestSync(requireNotNull(context), callerPackage)
                     }
+                    if (request.actionId in LedgerPlugin.BUDGET_ALERT_ACTION_IDS) {
+                        runCatching { maybeNotifyBudgetAlerts(callerPackage) }
+                    }
                     jsonBundle(json.encodeToString(result))
                 }
 
@@ -116,6 +133,9 @@ class LedgerApkProvider : ContentProvider() {
                         request.sourceId == LedgerPlugin.SOURCE_SAVINGS_DETAIL
                     ) {
                         runCatching { maybeNotifyTargetReached(callerPackage) }
+                    }
+                    if (request.sourceId in LedgerPlugin.BUDGET_ALERT_SOURCE_IDS) {
+                        runCatching { maybeNotifyBudgetAlerts(callerPackage) }
                     }
                     jsonBundle(json.encodeToString(result))
                 }
@@ -154,7 +174,11 @@ class LedgerApkProvider : ContentProvider() {
                             issues.take(3).joinToString("；") { "${it.path}: ${it.message}" },
                         )
                     }
-                    jsonBundle(json.encodeToString(LedgerPlugin.executeAiTool(request, storage)))
+                    val toolResult = LedgerPlugin.executeAiTool(request, storage)
+                    if (request.tool == LedgerPlugin.AI_TOOL_ADD_ENTRY) {
+                        runCatching { maybeNotifyBudgetAlerts(callerPackage) }
+                    }
+                    jsonBundle(json.encodeToString(toolResult))
                 }
 
                 PluginApkProtocol.METHOD_EXPORT_BACKUP -> jsonBundle(storage.exportSnapshot())
@@ -211,6 +235,13 @@ class LedgerApkProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int = 0
+
+    /** 账目或预算变化后检查当月预算阈值，同月同阈值只提醒一次。 */
+    private fun maybeNotifyBudgetAlerts(hostPackage: String?) {
+        LedgerPlugin.processBudgetAlerts(storage) { title, body ->
+            sendHostNotification(title, body, hostPackage)
+        }
+    }
 
     /** 存钱罐页面加载后检查目标达成；每个罐只通知一次。 */
     private fun maybeNotifyTargetReached(hostPackage: String?) {

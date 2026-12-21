@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 2,
+  "pageId": "template-edit",
+  "title": "周期记账模板",
+  "nodes": [
+    {
+      "type": "section",
+      "title": "模板信息",
+      "children": [
+        {
+          "type": "input",
+          "id": "name",
+          "label": "模板名称",
+          "required": true,
+          "placeholder": "例如：工资 / 房租",
+          "autofocus": true,
+          "validation": {
+            "maxLength": 40,
+            "message": "模板名称最多 40 个字"
+          }
+        },
+        {
+          "type": "input",
+          "id": "amount",
+          "label": "金额",
+          "kind": "money",
+          "required": true,
+          "placeholder": "0.00",
+          "validation": {
+            "min": 0.01,
+            "message": "金额必须大于 0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "方向与分类",
+      "children": [
+        {
+          "type": "segmented",
+          "id": "direction",
+          "options": [
+            {
+              "label": "支出",
+              "value": "支出"
+            },
+            {
+              "label": "收入",
+              "value": "收入"
+            }
+          ],
+          "defaultValue": "支出"
+        },
+        {
+          "type": "iconGrid",
+          "sourceId": "ledger_categories_grid",
+          "columns": 5,
+          "selectedInputId": "category",
+          "iconInputId": "categoryEmoji",
+          "maxItems": 19,
+          "collapsedRows": 3,
+          "manageLabel": "管理分类",
+          "manageAction": {
+            "type": "navigate",
+            "pageId": "category-manage"
+          },
+          "emptyTitle": "暂无分类",
+          "emptyMessage": "点击“自定义”新建分类。"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "周期",
+      "children": [
+        {
+          "type": "chips",
+          "id": "cycle",
+          "label": "重复周期",
+          "defaultValue": "monthly",
+          "options": [
+            {
+              "label": "每周",
+              "value": "weekly"
+            },
+            {
+              "label": "每月",
+              "value": "monthly"
+            },
+            {
+              "label": "每年",
+              "value": "yearly"
+            }
+          ]
+        },
+        {
+          "type": "datePicker",
+          "id": "nextRunOn",
+          "placeholder": "下次记账日期",
+          "defaultToday": true
+        }
+      ]
+    },
+    {
+      "type": "input",
+      "id": "note",
+      "label": "备注",
+      "placeholder": "可选"
+    },
+    {
+      "type": "text",
+      "text": "到期后自动记一笔账并推进到下一个周期；错过周期会在下次打开记账或定时任务触发时补齐。"
+    },
+    {
+      "type": "button",
+      "label": "保存模板",
+      "action": {
+        "type": "host",
+        "actionId": "com.lifehub.plugin.ledger.save_recurring_template"
+      }
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "pageId": "settings",
+  "title": "设置与导出",
+  "nodes": [
+    {
+      "type": "metrics",
+      "sourceId": "ledger_settings"
+    },
+    {
+      "type": "section",
+      "title": "汇率设置（折算为人民币）",
+      "children": [
+        {
+          "type": "text",
+          "text": "填写 1 单位外币可兑换的人民币金额；汇总、预算与统计按此汇率折算为人民币，明细保留原币金额。"
+        },
+        {
+          "type": "input",
+          "id": "rate_usd",
+          "label": "美元 USD → 人民币",
+          "placeholder": "7.20"
+        },
+        {
+          "type": "input",
+          "id": "rate_eur",
+          "label": "欧元 EUR → 人民币",
+          "placeholder": "7.80"
+        },
+        {
+          "type": "input",
+          "id": "rate_jpy",
+          "label": "日元 JPY → 人民币",
+          "placeholder": "0.048"
+        },
+        {
+          "type": "input",
+          "id": "rate_hkd",
+          "label": "港币 HKD → 人民币",
+          "placeholder": "0.92"
+        },
+        {
+          "type": "input",
+          "id": "rate_gbp",
+          "label": "英镑 GBP → 人民币",
+          "placeholder": "9.10"
+        },
+        {
+          "type": "button",
+          "label": "保存汇率",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.save_fx_rates"
+          }
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "导出与分享",
+      "children": [
+        {
+          "type": "text",
+          "text": "把全部账单明细导出为 CSV（UTF-8 带 BOM，Excel 可直接打开），并通过系统分享面板发送。"
+        },
+        {
+          "type": "button",
+          "label": "导出全部账单 CSV（分享）",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.export_csv"
+          }
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "其他",
+      "children": [
+        {
+          "type": "button",
+          "label": "周期记账模板",
+          "emphasis": "secondary",
+          "action": {
+            "type": "navigate",
+            "pageId": "templates"
+          }
+        }
+      ]
+    }
+  ]
+}
