@@ -45,9 +45,10 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 | `savings_pots` | 存钱罐目标与进度 |
 | `savings_transfers` | 存钱罐转入/取出流水 |
 | `savings_months` | 存钱罐月度结转记录 |
-| `subscriptions` | 自动续费订单与下次扣款时间 |
+| `subscriptions` | 旧自动续费订单与下次扣款时间（特殊账单页与模板合并展示） |
+| `recurring_templates` | 定期账单/周期模板（支持周/月/季/年与收支方向） |
 
-APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。关联账单使用 `entries.loanKind`（lend/borrow/advance）与 `linkId` 关联核销；自动续费到期会在数据读取或宿主定时回调（`querySchedule` / `runScheduledTask`）时生成支出并推进下次扣款日。旧内置库由宿主 `LedgerApkMigration` 读取并导入，插件本身不读宿主数据库。
+APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。关联账单使用 `entries.loanKind`（lend/borrow/advance）与 `linkId` 关联核销，支持一键收款/还款/报销生成当日同额账单；定期账单到期会在数据读取或宿主定时回调（`querySchedule` / `runScheduledTask`）时生成记录并推进下次日期。旧内置库由宿主 `LedgerApkMigration` 读取并导入，插件本身不读宿主数据库。
 
 ## 构建与测试
 

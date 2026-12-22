@@ -2,7 +2,7 @@
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
   "version": "1.11.1",
-  "description": "记录收支、按日期筛选，支持月度洞察、按月预算与结转模式、预算批量应用、分类预算，图表可下钻到明细；分类按使用频率展示并支持新建、改名、换图标与删除，关联账单支持借出、借入、垫付与收款、还款、报销核销，自动续费订单与周期记账模板到期自动记账并提醒，预算使用达 80% 或超支时提醒；支持多币种录入并按设置汇率折算为人民币汇总，支持导出 CSV 通过系统分享，记录可通过右侧菜单复制到今天，数据保存在插件私有存储中。",
+  "description": "记录收支与预算，支持统计图表、定期账单、借还款与 CSV 导出。",
   "publisher": "LifeHub",
   "icon": "ledger",
   "art": {
@@ -10,7 +10,7 @@
     "headerBgLight": "art/header_bg_light.webp",
     "headerBgDark": "art/header_bg_dark.webp"
   },
-  "minHostVersion": 1,
+  "minHostVersion": 16,
   "pluginSdkVersion": 1,
   "capabilities": [
     {
@@ -27,7 +27,7 @@
     },
     {
       "id": "notification.schedule",
-      "reason": "自动续费与周期记账模板到期自动记账并发送提醒"
+      "reason": "定期账单到期自动记账并发送提醒"
     }
   ],
   "entryPage": "list",
@@ -94,7 +94,7 @@
     },
     {
       "id": "loans",
-      "title": "关联账单",
+      "title": "特殊账单",
       "file": "pages/loans.json",
       "fileV2": "pages-v2/loans.json"
     },
@@ -148,7 +148,7 @@
     },
     {
       "id": "settings",
-      "title": "设置与导出",
+      "title": "设置",
       "file": "pages/settings.json",
       "fileV2": "pages-v2/settings.json"
     }

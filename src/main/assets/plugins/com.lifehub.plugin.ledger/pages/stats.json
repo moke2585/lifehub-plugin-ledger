@@ -64,6 +64,7 @@
       "type": "barChart",
       "sourceId": "ledger_entries",
       "title": "支出趋势",
+      "showStyleToggle": true,
       "action": {
         "type": "host",
         "actionId": "com.lifehub.plugin.ledger.drilldown"
@@ -73,15 +74,6 @@
       "type": "donutChart",
       "sourceId": "ledger_entries",
       "title": "支出分类"
-    },
-    {
-      "type": "button",
-      "label": "设置月度预算",
-      "emphasis": "secondary",
-      "action": {
-        "type": "navigate",
-        "pageId": "budget"
-      }
     }
   ]
 }

@@ -383,7 +383,8 @@ class LedgerPluginTest {
         val list = loadItems(currentMonthParams())
         val budgetMetric = list.metrics.first { it.label == "预算剩余" }
         assertEquals("+¥200.00", budgetMetric.value)
-        assertEquals(0.333f, budgetMetric.consumedRatio ?: 0f, 0.001f)
+        assertEquals(0.333f, budgetMetric.ratio ?: 0f, 0.001f)
+        assertEquals(null, budgetMetric.consumedRatio)
         assertEquals(PluginDataTone.POSITIVE, budgetMetric.tone)
 
         val budget = loadBudget(currentMonthParams())
@@ -415,7 +416,8 @@ class LedgerPluginTest {
 
         assertEquals("-¥50.00", metric.value)
         assertEquals(PluginDataTone.NEGATIVE, metric.tone)
-        assertEquals(1f, metric.consumedRatio ?: 0f, 0.001f)
+        assertEquals(1f, metric.ratio ?: 0f, 0.001f)
+        assertEquals(null, metric.consumedRatio)
     }
 
     @Test
@@ -909,7 +911,8 @@ class LedgerPluginTest {
         assertEquals("待收回", item.groupTitle)
         assertEquals("¥100.00", loans.metrics.first { it.label == "待收回" }.value)
 
-        val collect = item.actions.first()
+        assertEquals(listOf("一键收款", "记收款"), item.actions.map { it.label })
+        val collect = item.actions.first { it.label == "记收款" }
         assertEquals("记收款", collect.label)
         val prefill = (collect.action as PluginAction.Navigate).params
         assertEquals("loans", prefill["returnTo"])
@@ -964,7 +967,8 @@ class LedgerPluginTest {
         assertEquals("向 李四 借", item.title)
         assertEquals("待还 ¥80.00", item.trailing)
         assertEquals("待归还", item.groupTitle)
-        val repay = item.actions.first()
+        assertEquals(listOf("一键还款", "记还款"), item.actions.map { it.label })
+        val repay = item.actions.first { it.label == "记还款" }
         assertEquals("记还款", repay.label)
         assertEquals("支出", (repay.action as PluginAction.Navigate).params["direction"])
     }
@@ -1184,10 +1188,31 @@ class LedgerPluginTest {
     }
 
     @Test
-    fun applyBudgetForwardWritesConsecutiveMonths() {
+    fun saveBudgetWithoutMonthsAppliesOnlyToCurrentMonth() {
+        val start = LocalDate.now().withDayOfMonth(1)
+        val result = handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "500", "anchor" to start.toString()),
+        )
+
+        assertTrue(result is PluginActionResult.Refresh)
+        result as PluginActionResult.Refresh
+        assertEquals("预算已保存", result.message)
+        assertEquals(listOf("amount", "months"), result.clearInputIds)
+
+        val saved = Json.decodeFromString<LedgerBudget>(
+            storage.get("budget", "monthly")!!.payload,
+        )
+        val month = YearMonth.from(start)
+        assertEquals(50_000L, saved.monthlyBudgets[month.toString()])
+        assertTrue(saved.monthlyBudgets[month.plusMonths(1).toString()] == null)
+    }
+
+    @Test
+    fun saveBudgetWithMonthsAppliesConsecutiveMonths() {
         val start = LocalDate.now()
         val result = handle(
-            LedgerPlugin.ACTION_APPLY_BUDGET_FORWARD,
+            LedgerPlugin.ACTION_SET_BUDGET,
             mapOf(
                 "amount" to "500",
                 "months" to "3",
@@ -1197,7 +1222,7 @@ class LedgerPluginTest {
 
         assertTrue(result is PluginActionResult.Refresh)
         result as PluginActionResult.Refresh
-        assertEquals("已应用到 3 个月", result.message)
+        assertEquals("预算已保存，并应用到 3 个月", result.message)
         assertEquals(listOf("amount", "months"), result.clearInputIds)
 
         val saved = Json.decodeFromString<LedgerBudget>(
@@ -1212,12 +1237,63 @@ class LedgerPluginTest {
         }
         assertTrue(saved.monthlyBudgets[month.plusMonths(3).toString()] == null)
 
-        assertTrue(
-            handle(
-                LedgerPlugin.ACTION_APPLY_BUDGET_FORWARD,
-                mapOf("amount" to "500", "months" to "0"),
-            ) is PluginActionResult.Failure,
+        // 填写 1 与留空等价：只应用到当月。
+        val singleMonth = YearMonth.from(start).plusMonths(6)
+        val single = handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf(
+                "amount" to "600",
+                "months" to "1",
+                "anchor" to singleMonth.atDay(1).toString(),
+            ),
         )
+        assertTrue(single is PluginActionResult.Refresh)
+        assertEquals("预算已保存", (single as PluginActionResult.Refresh).message)
+        val updated = Json.decodeFromString<LedgerBudget>(
+            storage.get("budget", "monthly")!!.payload,
+        )
+        assertEquals(60_000L, updated.monthlyBudgets[singleMonth.toString()])
+        assertTrue(updated.monthlyBudgets[singleMonth.plusMonths(1).toString()] == null)
+    }
+
+    @Test
+    fun saveBudgetRejectsNonPositiveAmountAndInvalidMonths() {
+        val anchor = YearMonth.now().atDay(1).toString()
+        fun assertFailure(params: Map<String, String>, expected: String) {
+            val result = handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                params + ("anchor" to anchor),
+            )
+            assertTrue(result is PluginActionResult.Failure)
+            assertEquals(expected, (result as PluginActionResult.Failure).message)
+        }
+
+        assertFailure(mapOf("amount" to ""), "请输入每月预算")
+        assertFailure(mapOf("amount" to "0"), "预算金额必须大于 0")
+        assertFailure(mapOf("amount" to "0.00"), "预算金额必须大于 0")
+        assertFailure(mapOf("amount" to "-100"), "预算金额必须大于 0")
+        assertFailure(mapOf("amount" to "abc"), "预算金额格式不正确")
+        assertFailure(
+            mapOf("amount" to "500", "months" to "0"),
+            "连续月数需为 1 到 36 的整数",
+        )
+        assertFailure(
+            mapOf("amount" to "500", "months" to "-1"),
+            "连续月数需为 1 到 36 的整数",
+        )
+        assertFailure(
+            mapOf("amount" to "500", "months" to "37"),
+            "连续月数需为 1 到 36 的整数",
+        )
+        assertFailure(
+            mapOf("amount" to "500", "months" to "2.5"),
+            "连续月数需为 1 到 36 的整数",
+        )
+        assertFailure(
+            mapOf("amount" to "500", "months" to "abc"),
+            "连续月数需为 1 到 36 的整数",
+        )
+        assertEquals(0, storage.count("budget"))
     }
 
     @Test
@@ -1774,7 +1850,8 @@ class LedgerPluginTest {
         assertEquals("待报销 ¥300.00", item.trailing)
         assertEquals("待报销", item.groupTitle)
         assertEquals("¥300.00", before.metrics.first { it.label == "待报销" }.value)
-        val collect = item.actions.first()
+        assertEquals(listOf("一键报销", "记报销"), item.actions.map { it.label })
+        val collect = item.actions.first { it.label == "记报销" }
         assertEquals("记报销", collect.label)
         val prefill = (collect.action as PluginAction.Navigate).params
         assertEquals("报销", prefill["category"])
@@ -1901,7 +1978,7 @@ class LedgerPluginTest {
         val firedAt = dueAt + 5000L
         val result = LedgerPlugin.runScheduledTask(storage, firedAt, zone)
         assertNotNull(result.notification)
-        assertTrue(result.notification!!.title.contains("自动续费"))
+        assertTrue(result.notification!!.title.contains("定期账单"))
         assertTrue(result.notification!!.body.contains("视频会员"))
         assertTrue(result.notification!!.body.contains("¥25.00"))
         val charged = Json.decodeFromString<LedgerEntry>(
@@ -1911,7 +1988,7 @@ class LedgerPluginTest {
         assertEquals("娱乐", charged.category)
         assertEquals(2500L, charged.amountMinor)
         assertEquals("2027-02-20", charged.occurredOn)
-        assertTrue(charged.note.contains("自动续费·视频会员"))
+        assertTrue(charged.note.contains("定期账单·视频会员"))
         val updated = Json.decodeFromString<SubscriptionOrder>(
             storage.get("subscriptions", order.id)!!.payload,
         )
@@ -2035,7 +2112,7 @@ class LedgerPluginTest {
     // ---- 多币种 ----
 
     @Test
-    fun foreignCurrencyEntryIsConvertedForSummaryStatsAndBudget() {
+    fun currencyConversionFeatureIsRemoved() {
         val today = LocalDate.now()
         handle(
             LedgerPlugin.ACTION_SET_BUDGET,
@@ -2057,127 +2134,37 @@ class LedgerPluginTest {
             entryParams(today.toString()) + mapOf("amount" to "8"),
         )
 
-        val usdRecord = storage.list("entries").first { it.payload.contains("\"USD\"") }
-        val stored = Json.decodeFromString<LedgerEntry>(usdRecord.payload)
-        assertEquals("USD", stored.currency)
+        val stored = Json.decodeFromString<LedgerEntry>(
+            storage.list("entries").first { it.payload.contains("购物") }.payload,
+        )
+        // 币种换算已删除：忽略旧 currency 参数，统一按人民币金额直接入账。
+        assertEquals("CNY", stored.currency)
         assertEquals(1000L, stored.amountMinor)
 
-        // 默认汇率 1 USD = 7.20 CNY：10 USD -> ¥72.00，再加 ¥8.00 = ¥80.00。
         val list = loadItems(mapOf("period" to "month", "anchor" to today.toString()))
-        assertEquals("¥80.00", list.metrics.first { it.label == "支出" }.value)
-        assertEquals("¥80.00", list.chartTotal)
-        val usdItem = list.items.first { it.title == "购物" }
-        assertEquals("-USD 10.00", usdItem.trailing)
-        assertEquals("USD", (usdItem.clickAction as PluginAction.Navigate).params["currency"])
+        assertEquals("¥18.00", list.metrics.first { it.label == "支出" }.value)
+        assertEquals("¥18.00", list.chartTotal)
+        val shopping = list.items.first { it.title == "购物" }
+        assertEquals("-¥10.00", shopping.trailing)
+        assertFalse((shopping.clickAction as PluginAction.Navigate).params.containsKey("currency"))
 
         val budget = loadBudget(mapOf("anchor" to today.toString()))
-        assertEquals("¥80.00", budget.metrics.first { it.label == "当月已用" }.value)
-        assertEquals("+¥920.00", budget.metrics.first { it.label == "预算剩余" }.value)
+        assertEquals("¥18.00", budget.metrics.first { it.label == "当月已用" }.value)
+        assertEquals("+¥982.00", budget.metrics.first { it.label == "预算剩余" }.value)
 
         val summary = loadSummary()
-        assertEquals("¥80.00", summary.metrics.first { it.label == "本月支出" }.value)
+        assertEquals("¥18.00", summary.metrics.first { it.label == "本月支出" }.value)
 
         val insights = loadInsights(mapOf("period" to "month", "anchor" to today.toString()))
-        assertEquals("购物 ¥72.00", insights.metrics.first { it.label == "Top 分类" }.value)
+        assertEquals("购物 ¥10.00", insights.metrics.first { it.label == "Top 分类" }.value)
 
-        // JPY 折算按最小货币单位四舍五入：100 JPY -> 4.80 CNY。
-        assertEquals(
-            480L,
-            LedgerPlugin.toBaseMinor(10_000L, "JPY", LedgerPlugin.defaultFxRates()),
-        )
-    }
-
-    @Test
-    fun editingForeignEntryKeepsCurrencyAndRejectsUnknownCurrency() {
-        handle(
-            LedgerPlugin.ACTION_SAVE,
-            entryParams("2026-11-11") + mapOf("currency" to "EUR", "amount" to "20"),
-        )
-        val id = Json.decodeFromString<LedgerEntry>(
-            storage.list("entries").single().payload,
-        ).id
-
-        // 旧调用方不传 currency 时保留原币种。
-        handle(
-            LedgerPlugin.ACTION_SAVE,
-            mapOf(
-                "id" to id,
-                "amount" to "25",
-                "direction" to "支出",
-                "category" to "早餐",
-                "date" to "2026-11-11",
+        // 汇率设置动作与数据源一并移除。
+        assertFalse(LedgerPlugin.actionHandlers.containsKey("com.lifehub.plugin.ledger.save_fx_rates"))
+        assertFalse(
+            LedgerPlugin.dataHandlers.containsKey(
+                dataSourceKey(LedgerPlugin.PLUGIN_ID, "ledger_settings"),
             ),
         )
-        val kept = Json.decodeFromString<LedgerEntry>(storage.get("entries", id)!!.payload)
-        assertEquals("EUR", kept.currency)
-        assertEquals(2500L, kept.amountMinor)
-
-        handle(
-            LedgerPlugin.ACTION_SAVE,
-            mapOf(
-                "id" to id,
-                "amount" to "25",
-                "currency" to "JPY",
-                "direction" to "支出",
-                "category" to "早餐",
-                "date" to "2026-11-11",
-            ),
-        )
-        assertEquals(
-            "JPY",
-            Json.decodeFromString<LedgerEntry>(storage.get("entries", id)!!.payload).currency,
-        )
-
-        val bad = handle(
-            LedgerPlugin.ACTION_SAVE,
-            entryParams("2026-11-11") + mapOf("currency" to "XYZ"),
-        )
-        assertTrue(bad is PluginActionResult.Failure)
-        assertEquals(1, storage.count("entries"))
-    }
-
-    @Test
-    fun fxRateSettingsUpdateConversionAndPersist() {
-        val today = LocalDate.now()
-        handle(
-            LedgerPlugin.ACTION_SAVE,
-            mapOf(
-                "amount" to "10",
-                "currency" to "USD",
-                "direction" to "支出",
-                "category" to "购物",
-                "date" to today.toString(),
-            ),
-        )
-        assertEquals("¥72.00", loadSummary().metrics.first { it.label == "本月支出" }.value)
-
-        val saved = handle(
-            LedgerPlugin.ACTION_SAVE_FX_RATES,
-            mapOf(
-                "rate_usd" to "8.0",
-                "rate_eur" to "7.8",
-                "rate_jpy" to "0.05",
-                "rate_hkd" to "0.9",
-                "rate_gbp" to "9.1",
-            ),
-        )
-        assertTrue(saved is PluginActionResult.Refresh)
-        assertEquals("¥80.00", loadSummary().metrics.first { it.label == "本月支出" }.value)
-
-        val settings = loadSettings()
-        assertEquals("8", settings.fieldValues["rate_usd"])
-        assertTrue(settings.metrics.any { it.label.contains("USD") && it.value == "¥8" })
-
-        assertTrue(
-            handle(LedgerPlugin.ACTION_SAVE_FX_RATES, mapOf("rate_usd" to "-1")) is
-                PluginActionResult.Failure,
-        )
-        assertTrue(
-            handle(LedgerPlugin.ACTION_SAVE_FX_RATES, mapOf("rate_usd" to "abc")) is
-                PluginActionResult.Failure,
-        )
-        // 失败不覆盖已有汇率。
-        assertEquals("¥80.00", loadSummary().metrics.first { it.label == "本月支出" }.value)
     }
 
     @Test
@@ -2194,7 +2181,10 @@ class LedgerPluginTest {
         val list = loadItems(mapOf("period" to "month", "anchor" to today.toString()))
         assertEquals("-¥12.34", list.items.single().trailing)
         assertEquals("¥12.34", list.chartTotal)
-        assertEquals("CNY", (list.items.single().clickAction as PluginAction.Navigate).params["currency"])
+        assertFalse(
+            (list.items.single().clickAction as PluginAction.Navigate)
+                .params.containsKey("currency"),
+        )
     }
 
     // ---- CSV 导出 ----
@@ -2259,12 +2249,12 @@ class LedgerPluginTest {
         assertTrue(capturedCsv.startsWith("\uFEFF"))
         val lines = capturedCsv.removePrefix("\uFEFF").split("\r\n")
         assertEquals(
-            "日期,类型,金额,币种,折合人民币,分类,备注,借贷标记,借贷对方,关联账单ID",
+            "日期,类型,金额,分类,备注,借贷标记,借贷对方,关联账单ID",
             lines[0],
         )
-        assertEquals("2026-11-12,支出,10.00,USD,72.00,购物,'=1+1,,,", lines[1])
-        assertEquals("2026-11-11,支出,12.34,CNY,12.34,餐饮,\"午餐, \"\"加辣\"\"\",,,", lines[2])
-        assertEquals("2026-11-10,支出,50.00,CNY,50.00,借钱,,借出,张三,", lines[3])
+        assertEquals("2026-11-12,支出,10.00,购物,'=1+1,,,", lines[1])
+        assertEquals("2026-11-11,支出,12.34,餐饮,\"午餐, \"\"加辣\"\"\",,,", lines[2])
+        assertEquals("2026-11-10,支出,50.00,借钱,,借出,张三,", lines[3])
         assertEquals("", lines[4])
     }
 
@@ -2498,7 +2488,7 @@ class LedgerPluginTest {
                     "name" to "房租",
                     "amount" to "10",
                     "category" to "居住",
-                    "cycle" to "quarterly",
+                    "cycle" to "daily",
                     "nextRunOn" to "2027-01-01",
                 ),
             ) is PluginActionResult.Failure,
@@ -2530,7 +2520,7 @@ class LedgerPluginTest {
 
         val result = LedgerPlugin.runScheduledTask(storage, dueAt + 1000L, zone)
         assertNotNull(result.notification)
-        assertTrue(result.notification!!.title.contains("周期记账"))
+        assertTrue(result.notification!!.title.contains("定期账单"))
         assertTrue(result.notification!!.body.contains("工资"))
         assertTrue(result.notification!!.body.contains("¥10000.00"))
         val generated = Json.decodeFromString<LedgerEntry>(
@@ -2539,7 +2529,7 @@ class LedgerPluginTest {
         assertEquals("income", generated.direction)
         assertEquals(1_000_000L, generated.amountMinor)
         assertEquals("2027-02-20", generated.occurredOn)
-        assertTrue(generated.note.contains("周期记账·工资"))
+        assertTrue(generated.note.contains("定期账单·工资"))
 
         val updated = Json.decodeFromString<RecurringTemplate>(
             storage.get("recurring_templates", template.id)!!.payload,
@@ -2616,7 +2606,7 @@ class LedgerPluginTest {
         val entry = Json.decodeFromString<LedgerEntry>(storage.list("entries").single().payload)
         assertEquals(yesterday.toString(), entry.occurredOn)
         assertEquals(800L, entry.amountMinor)
-        assertTrue(entry.note.contains("周期记账·早餐"))
+        assertTrue(entry.note.contains("定期账单·早餐"))
         val updated = Json.decodeFromString<RecurringTemplate>(
             storage.get("recurring_templates", enabled.id)!!.payload,
         )
@@ -2628,6 +2618,257 @@ class LedgerPluginTest {
             ).nextRunOn,
         )
     }
+    @Test
+    fun quickSettleGeneratesTodayEntryWithSameAmountForAllLoanKinds() {
+        val original = LedgerPlugin.todayProvider
+        val fixedToday = LocalDate.of(2027, 3, 8)
+        try {
+            LedgerPlugin.todayProvider = { fixedToday }
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                mapOf(
+                    "amount" to "100",
+                    "direction" to "支出",
+                    "category" to "借钱",
+                    "loanKind" to "lend",
+                    "counterparty" to "张三",
+                    "date" to "2026-11-11",
+                ),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                mapOf(
+                    "amount" to "80",
+                    "direction" to "收入",
+                    "category" to "借钱",
+                    "loanKind" to "borrow",
+                    "counterparty" to "李四",
+                    "date" to "2026-11-12",
+                ),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                mapOf(
+                    "amount" to "300",
+                    "direction" to "支出",
+                    "category" to "垫付",
+                    "counterparty" to "公司",
+                    "date" to "2026-11-13",
+                ),
+            )
+
+            val loans = loadLoans()
+            val lend = loans.items.first { it.title == "借给 张三" }
+            val borrow = loans.items.first { it.title == "向 李四 借" }
+            val advance = loans.items.first { it.title == "为 公司 垫付" }
+            assertEquals(listOf("一键收款", "记收款"), lend.actions.map { it.label })
+            assertEquals(listOf("一键还款", "记还款"), borrow.actions.map { it.label })
+            assertEquals(listOf("一键报销", "记报销"), advance.actions.map { it.label })
+
+            listOf(lend, borrow, advance).forEach { item ->
+                val action = item.actions.first { it.label.startsWith("一键") }
+                val host = action.action as PluginAction.Host
+                assertEquals(LedgerPlugin.ACTION_QUICK_SETTLE, host.actionId)
+                val result = handle(host.actionId, host.params)
+                assertTrue(result is PluginActionResult.Refresh)
+            }
+
+            val settlements = storage.list("entries")
+                .map { Json.decodeFromString<LedgerEntry>(it.payload) }
+                .filter { it.linkId.isNotBlank() }
+            assertEquals(3, settlements.size)
+            val lendSettlement = settlements.single { it.loanKind == "lend" }
+            assertEquals("income", lendSettlement.direction)
+            assertEquals("还钱", lendSettlement.category)
+            assertEquals(10_000L, lendSettlement.amountMinor)
+            assertEquals("张三", lendSettlement.counterparty)
+            val borrowSettlement = settlements.single { it.loanKind == "borrow" }
+            assertEquals("expense", borrowSettlement.direction)
+            assertEquals("还钱", borrowSettlement.category)
+            assertEquals(8_000L, borrowSettlement.amountMinor)
+            val advanceSettlement = settlements.single { it.loanKind == "advance" }
+            assertEquals("income", advanceSettlement.direction)
+            assertEquals("报销", advanceSettlement.category)
+            assertEquals(30_000L, advanceSettlement.amountMinor)
+            assertEquals("公司", advanceSettlement.counterparty)
+            settlements.forEach { assertEquals(fixedToday.toString(), it.occurredOn) }
+
+            assertTrue(loadLoans().items.all { it.trailing == "已结清" })
+            val again = handle(LedgerPlugin.ACTION_QUICK_SETTLE, mapOf("loanId" to lend.id))
+            assertTrue(again is PluginActionResult.Failure)
+        } finally {
+            LedgerPlugin.todayProvider = original
+        }
+    }
+
+    @Test
+    fun editPageRecurringSwitchSavesUnifiedRecurringBill() {
+        val saved = handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "25",
+                "direction" to "支出",
+                "category" to "娱乐",
+                "categoryEmoji" to "🎮",
+                "date" to "2027-02-20",
+                "cycle" to "quarterly",
+                "note" to "视频会员",
+                "recurring" to "true",
+                "returnTo" to "loans",
+            ),
+        )
+        assertTrue(saved is PluginActionResult.Navigate)
+        assertEquals("loans", (saved as PluginActionResult.Navigate).pageId)
+        assertEquals(0, storage.count("entries"))
+        val template = Json.decodeFromString<RecurringTemplate>(
+            storage.list("recurring_templates").single().payload,
+        )
+        assertEquals("娱乐", template.name)
+        assertEquals("expense", template.direction)
+        assertEquals(2500L, template.amountMinor)
+        assertEquals("quarterly", template.cycle)
+        assertEquals("2027-02-20", template.nextRunOn)
+        assertEquals(20, template.dayOfMonth)
+        assertTrue(template.enabled)
+
+        val recurring = loadRecurring()
+        val item = recurring.items.single()
+        assertEquals("娱乐", item.title)
+        assertEquals("¥25.00", item.trailing)
+        assertEquals("定期账单", item.badge)
+        assertTrue(item.subtitle.contains("每季度"))
+        assertEquals("1 个", recurring.metrics.first { it.label == "生效账单" }.value)
+        // 每季度 ¥25.00 折合每月约 ¥8.33。
+        assertEquals("¥8.33", recurring.metrics.first { it.label == "每月支出" }.value)
+        val navigate = item.clickAction as PluginAction.Navigate
+        assertEquals("edit", navigate.pageId)
+        assertEquals("true", navigate.params["recurring"])
+        assertEquals("template", navigate.params["recurringKind"])
+        assertEquals(template.id, navigate.params["id"])
+        assertEquals("quarterly", navigate.params["cycle"])
+
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "id" to template.id,
+                "recurringKind" to "template",
+                "recurring" to "true",
+                "amount" to "30",
+                "direction" to "收入",
+                "category" to "工资",
+                "date" to "2027-03-20",
+                "cycle" to "monthly",
+            ),
+        )
+        val updated = Json.decodeFromString<RecurringTemplate>(
+            storage.get("recurring_templates", template.id)!!.payload,
+        )
+        assertEquals("income", updated.direction)
+        assertEquals(3000L, updated.amountMinor)
+        assertEquals("工资", updated.name)
+        assertEquals("monthly", updated.cycle)
+        assertEquals("2027-03-20", updated.nextRunOn)
+        assertEquals(1, storage.count("recurring_templates"))
+        assertEquals(0, storage.count("entries"))
+    }
+
+    @Test
+    fun recurringSourceMergesSubscriptionsAndTemplates() {
+        handle(
+            LedgerPlugin.ACTION_SAVE_SUBSCRIPTION,
+            mapOf(
+                "name" to "视频会员",
+                "category" to "娱乐",
+                "amount" to "25",
+                "cycle" to "monthly",
+                "nextBillingOn" to "2027-02-20",
+                "notifyTime" to "09:00",
+            ),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE_TEMPLATE,
+            mapOf(
+                "name" to "房租",
+                "direction" to "支出",
+                "amount" to "2500",
+                "category" to "居住",
+                "cycle" to "monthly",
+                "nextRunOn" to "2027-02-25",
+            ),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE_TEMPLATE,
+            mapOf(
+                "name" to "工资",
+                "direction" to "收入",
+                "amount" to "10000",
+                "category" to "工资",
+                "cycle" to "monthly",
+                "nextRunOn" to "2027-02-10",
+            ),
+        )
+
+        val result = loadRecurring()
+        assertEquals(3, result.items.size)
+        assertEquals(listOf("工资", "视频会员", "房租"), result.items.map { it.title })
+        assertTrue(result.items.all { it.badge == "定期账单" })
+        assertEquals("3 个", result.metrics.first { it.label == "生效账单" }.value)
+        assertEquals("¥2525.00", result.metrics.first { it.label == "每月支出" }.value)
+        assertEquals("¥10000.00", result.metrics.first { it.label == "每月收入" }.value)
+        assertEquals("2月10日", result.metrics.first { it.label == "下次记账" }.value)
+        val subscriptionItem = result.items.first { it.title == "视频会员" }
+        val subParams = (subscriptionItem.clickAction as PluginAction.Navigate).params
+        assertEquals("subscription", subParams["recurringKind"])
+        assertEquals("true", subParams["recurring"])
+        assertEquals("2027-02-20", subParams["date"])
+        val salaryItem = result.items.first { it.title == "工资" }
+        val salaryParams = (salaryItem.clickAction as PluginAction.Navigate).params
+        assertEquals("template", salaryParams["recurringKind"])
+        assertEquals("收入", salaryParams["direction"])
+
+        // 旧的自动续费订单从记一笔页编辑后仍保存在原集合，不会混入新模板。
+        val edited = handle(
+            LedgerPlugin.ACTION_SAVE,
+            subParams + mapOf("amount" to "30", "category" to "娱乐"),
+        )
+        assertTrue(edited is PluginActionResult.Navigate)
+        assertEquals(1, storage.count("subscriptions"))
+        assertEquals(2, storage.count("recurring_templates"))
+        val updatedOrder = Json.decodeFromString<SubscriptionOrder>(
+            storage.get("subscriptions", subParams["id"]!!)!!.payload,
+        )
+        assertEquals(3000L, updatedOrder.amountMinor)
+        assertEquals("视频会员", updatedOrder.name)
+    }
+
+    @Test
+    fun recurringBillSupportsQuarterlyCycle() {
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            mapOf(
+                "amount" to "120",
+                "direction" to "支出",
+                "category" to "居住",
+                "date" to "2027-01-31",
+                "cycle" to "quarterly",
+                "recurring" to "true",
+            ),
+        )
+        val template = Json.decodeFromString<RecurringTemplate>(
+            storage.list("recurring_templates").single().payload,
+        )
+        assertEquals("quarterly", template.cycle)
+        assertEquals(31, template.dayOfMonth)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val firedAt = LocalDateTime.of(2027, 2, 1, 9, 0).atZone(zone).toInstant().toEpochMilli()
+        val generated = LedgerPlugin.processDueRecurringTemplates(storage, firedAt, zone)
+        assertEquals(listOf("2027-01-31"), generated.map { it.occurredOn })
+        val updated = Json.decodeFromString<RecurringTemplate>(
+            storage.get("recurring_templates", template.id)!!.payload,
+        )
+        assertEquals("2027-04-30", updated.nextRunOn)
+    }
+
     private fun loadSubscriptions(): PluginDataResult =
         LedgerPlugin.dataHandlers
             .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_SUBSCRIPTIONS))
@@ -2716,15 +2957,15 @@ class LedgerPluginTest {
                 ),
             )
 
-    private fun loadSettings(): PluginDataResult =
+    private fun loadRecurring(): PluginDataResult =
         LedgerPlugin.dataHandlers
-            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_SETTINGS))
+            .getValue(dataSourceKey(LedgerPlugin.PLUGIN_ID, LedgerPlugin.SOURCE_RECURRING))
             .load(
                 PluginPageDataContext(
                     request = PluginPageDataRequest(
                         pluginId = LedgerPlugin.PLUGIN_ID,
-                        pageId = "settings",
-                        sourceId = LedgerPlugin.SOURCE_SETTINGS,
+                        pageId = "loans",
+                        sourceId = LedgerPlugin.SOURCE_RECURRING,
                     ),
                     storage = storage,
                 ),

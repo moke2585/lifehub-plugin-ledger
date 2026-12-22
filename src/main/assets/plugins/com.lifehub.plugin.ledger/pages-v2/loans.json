@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "pageId": "loans",
-  "title": "关联账单",
+  "title": "特殊账单",
   "topBarActions": [
     {
       "icon": "add",
-      "contentDescription": "记一笔关联账单",
+      "contentDescription": "记一笔特殊账单",
       "action": {
         "type": "navigate",
         "pageId": "edit",
@@ -22,38 +22,22 @@
       "primaryWeight": 0.38,
       "primary": [
         {
-          "type": "metrics",
-          "sourceId": "ledger_loans"
-        },
-        {
-          "type": "row",
+          "type": "section",
+          "title": "定期账单",
+          "help": "自动续费订单与周期记账已合并为定期账单：到期自动记一笔并提醒，可在记一笔页面打开“设为定期账单”开关创建。",
           "children": [
             {
-              "type": "button",
-              "label": "我借出",
-              "emphasis": "secondary",
-              "action": {
-                "type": "navigate",
-                "pageId": "edit",
-                "params": {
-                  "category": "借钱",
-                  "loanKind": "lend",
-                  "direction": "支出",
-                  "returnTo": "loans"
-                }
-              }
+              "type": "metrics",
+              "sourceId": "ledger_recurring"
             },
             {
               "type": "button",
-              "label": "我借入",
-              "emphasis": "secondary",
+              "label": "新建定期账单",
               "action": {
                 "type": "navigate",
                 "pageId": "edit",
                 "params": {
-                  "category": "借钱",
-                  "loanKind": "borrow",
-                  "direction": "收入",
+                  "recurring": "true",
                   "returnTo": "loans"
                 }
               }
@@ -61,33 +45,223 @@
           ]
         },
         {
-          "type": "button",
-          "label": "我垫付了",
-          "emphasis": "secondary",
-          "action": {
-            "type": "navigate",
-            "pageId": "edit",
-            "params": {
-              "category": "垫付",
-              "loanKind": "advance",
-              "direction": "支出",
-              "returnTo": "loans"
+          "type": "section",
+          "title": "关联账单",
+          "help": "借出和垫付是对方欠我，借入是我欠对方；支持一键收款/还款/报销生成当日同额新账单，也可手动记金额与日期。",
+          "children": [
+            {
+              "type": "metrics",
+              "sourceId": "ledger_loans"
+            },
+            {
+              "type": "row",
+              "children": [
+                {
+                  "type": "button",
+                  "label": "我借出",
+                  "emphasis": "secondary",
+                  "action": {
+                    "type": "navigate",
+                    "pageId": "edit",
+                    "params": {
+                      "category": "借钱",
+                      "loanKind": "lend",
+                      "direction": "支出",
+                      "returnTo": "loans"
+                    }
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "我借入",
+                  "emphasis": "secondary",
+                  "action": {
+                    "type": "navigate",
+                    "pageId": "edit",
+                    "params": {
+                      "category": "借钱",
+                      "loanKind": "borrow",
+                      "direction": "收入",
+                      "returnTo": "loans"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "label": "我垫付了",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "edit",
+                "params": {
+                  "category": "垫付",
+                  "loanKind": "advance",
+                  "direction": "支出",
+                  "returnTo": "loans"
+                }
+              }
             }
-          }
-        },
-        {
-          "type": "text",
-          "text": "借出和垫付是对方欠我，借入是我欠对方；收款、还款或报销可关联原账单冲减余额。"
+          ]
         }
       ],
       "secondary": [
         {
-          "type": "recordList",
-          "sourceId": "ledger_loans",
-          "emptyTitle": "还没有关联账单",
-          "emptyMessage": "用上方按钮记录一笔借出、借入或垫付，后续收款、还款或报销会自动冲减余额。"
+          "type": "section",
+          "title": "定期账单",
+          "children": [
+            {
+              "type": "recordList",
+              "sourceId": "ledger_recurring",
+              "emptyTitle": "还没有定期账单",
+              "emptyMessage": "点击“新建定期账单”，或在记一笔页面打开“设为定期账单”开关。",
+              "emptyActionLabel": "新建定期账单",
+              "emptyAction": {
+                "type": "navigate",
+                "pageId": "edit",
+                "params": {
+                  "recurring": "true",
+                  "returnTo": "loans"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "title": "关联账单",
+          "children": [
+            {
+              "type": "recordList",
+              "sourceId": "ledger_loans",
+              "emptyTitle": "还没有关联账单",
+              "emptyMessage": "用左侧按钮记录一笔借出、借入或垫付，后续可一键收款、还款或报销。"
+            }
+          ]
         }
       ]
     }
-  ]
+  ],
+  "x-v1": {
+    "nodes": [
+      {
+        "type": "section",
+        "title": "定期账单",
+        "help": "自动续费订单与周期记账已合并为定期账单：到期自动记一笔并提醒，可在记一笔页面打开“设为定期账单”开关创建。",
+        "children": [
+          {
+            "type": "metrics",
+            "sourceId": "ledger_recurring"
+          },
+          {
+            "type": "button",
+            "label": "新建定期账单",
+            "action": {
+              "type": "navigate",
+              "pageId": "edit",
+              "params": {
+                "recurring": "true",
+                "returnTo": "loans"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "关联账单",
+        "help": "借出和垫付是对方欠我，借入是我欠对方；支持一键收款/还款/报销生成当日同额新账单，也可手动记金额与日期。",
+        "children": [
+          {
+            "type": "metrics",
+            "sourceId": "ledger_loans"
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "button",
+                "label": "我借出",
+                "emphasis": "secondary",
+                "action": {
+                  "type": "navigate",
+                  "pageId": "edit",
+                  "params": {
+                    "category": "借钱",
+                    "loanKind": "lend",
+                    "direction": "支出",
+                    "returnTo": "loans"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "label": "我借入",
+                "emphasis": "secondary",
+                "action": {
+                  "type": "navigate",
+                  "pageId": "edit",
+                  "params": {
+                    "category": "借钱",
+                    "loanKind": "borrow",
+                    "direction": "收入",
+                    "returnTo": "loans"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "我垫付了",
+            "emphasis": "secondary",
+            "action": {
+              "type": "navigate",
+              "pageId": "edit",
+              "params": {
+                "category": "垫付",
+                "loanKind": "advance",
+                "direction": "支出",
+                "returnTo": "loans"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "定期账单",
+        "children": [
+          {
+            "type": "recordList",
+            "sourceId": "ledger_recurring",
+            "emptyTitle": "还没有定期账单",
+            "emptyMessage": "点击“新建定期账单”，或在记一笔页面打开“设为定期账单”开关。",
+            "emptyActionLabel": "新建定期账单",
+            "emptyAction": {
+              "type": "navigate",
+              "pageId": "edit",
+              "params": {
+                "recurring": "true",
+                "returnTo": "loans"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "关联账单",
+        "children": [
+          {
+            "type": "recordList",
+            "sourceId": "ledger_loans",
+            "emptyTitle": "还没有关联账单",
+            "emptyMessage": "用上方按钮记录一笔借出、借入或垫付，后续可一键收款、还款或报销。"
+          }
+        ]
+      }
+    ]
+  }
 }

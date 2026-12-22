@@ -197,13 +197,6 @@ internal data class RecurringTemplate(
     val updatedAt: Long,
 )
 
-/** 多币种汇率设置：1 单位外币可兑换的人民币金额，以字符串保存避免浮点误差。 */
-@Serializable
-internal data class FxRates(
-    val rates: Map<String, String> = emptyMap(),
-    val updatedAt: Long = 0L,
-)
-
 /** 预算提醒去重状态：同一月份、同一范围、同一阈值只提醒一次。 */
 @Serializable
 internal data class BudgetAlertState(
@@ -251,7 +244,7 @@ object LedgerPlugin : PluginModule {
     const val SOURCE_LOAN_OPTIONS: String = "ledger_loan_options"
     const val SOURCE_SUBSCRIPTIONS: String = "ledger_subscriptions"
     const val SOURCE_TEMPLATES: String = "ledger_templates"
-    const val SOURCE_SETTINGS: String = "ledger_settings"
+    const val SOURCE_RECURRING: String = "ledger_recurring"
     const val SOURCE_SAVINGS: String = "ledger_savings"
     const val SOURCE_SAVINGS_DETAIL: String = "ledger_savings_detail"
 
@@ -273,7 +266,6 @@ object LedgerPlugin : PluginModule {
     internal const val CYCLE_YEARLY: String = "yearly"
 
     const val BASE_CURRENCY: String = "CNY"
-    val SUPPORTED_CURRENCIES: List<String> = listOf("CNY", "USD", "EUR", "JPY", "HKD", "GBP")
 
     private const val COLLECTION = "entries"
     private const val TRASH_COLLECTION = "entries_trash"
@@ -286,8 +278,6 @@ object LedgerPlugin : PluginModule {
     private const val SAVINGS_MONTH_COLLECTION = "savings_months"
     private const val SUBSCRIPTION_COLLECTION = "subscriptions"
     private const val RECURRING_COLLECTION = "recurring_templates"
-    private const val FX_COLLECTION = "fx_rates"
-    private const val FX_ID = "rates"
     private const val BUDGET_ALERT_COLLECTION = "budget_alerts"
     private const val BUDGET_ALERT_ID = "state"
     private const val PAGE_LIST = "list"
@@ -320,7 +310,7 @@ object LedgerPlugin : PluginModule {
     private const val AI_NOTE_PREVIEW_LENGTH = 200
     private const val AI_RECEIPT_COLLECTION = "ai_receipts"
     private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
-    private const val MAX_BUDGET_FORWARD_MONTHS = 36
+    private const val MAX_BUDGET_MONTHS = 36
     private const val MAX_SUBSCRIPTIONS = 50
     private const val MAX_SUBSCRIPTION_NAME_LENGTH = 40
     private const val MAX_SUBSCRIPTION_NOTE_LENGTH = 200
@@ -328,7 +318,6 @@ object LedgerPlugin : PluginModule {
     private const val MAX_TEMPLATE_NAME_LENGTH = 40
     private const val MAX_TEMPLATE_NOTE_LENGTH = 200
     private const val MAX_AUTO_CATCH_UP = 24
-    private const val MAX_FX_RATE = 100_000_000
     private const val BUDGET_ALERT_THRESHOLD_WARN = 80
     private const val BUDGET_ALERT_THRESHOLD_OVER = 100
     private const val MAX_SAVINGS_POTS = 30
@@ -362,7 +351,6 @@ object LedgerPlugin : PluginModule {
     const val ACTION_SET_BUDGET: String = "$PLUGIN_ID.set_budget"
     const val ACTION_CLEAR_BUDGET: String = "$PLUGIN_ID.clear_budget"
     const val ACTION_SET_BUDGET_CARRY: String = "$PLUGIN_ID.set_budget_carry"
-    const val ACTION_APPLY_BUDGET_FORWARD: String = "$PLUGIN_ID.apply_budget_forward"
     const val ACTION_SET_CATEGORY_BUDGET: String = "$PLUGIN_ID.set_category_budget"
     const val ACTION_CLEAR_CATEGORY_BUDGET: String = "$PLUGIN_ID.clear_category_budget"
     const val ACTION_DELETE: String = "$PLUGIN_ID.delete"
@@ -372,6 +360,7 @@ object LedgerPlugin : PluginModule {
     const val ACTION_SHIFT: String = "$PLUGIN_ID.shift"
     const val ACTION_DRILLDOWN: String = "$PLUGIN_ID.drilldown"
     const val ACTION_LINK_REPAYMENT: String = "$PLUGIN_ID.link_repayment"
+    const val ACTION_QUICK_SETTLE: String = "$PLUGIN_ID.quick_settle"
     const val ACTION_CREATE_CATEGORY: String = "$PLUGIN_ID.create_category"
     const val ACTION_EDIT_CATEGORY: String = "$PLUGIN_ID.edit_category"
     const val ACTION_DELETE_CATEGORY: String = "$PLUGIN_ID.delete_category"
@@ -392,7 +381,6 @@ object LedgerPlugin : PluginModule {
     const val ACTION_SAVE_TEMPLATE: String = "$PLUGIN_ID.save_recurring_template"
     const val ACTION_TOGGLE_TEMPLATE: String = "$PLUGIN_ID.toggle_recurring_template"
     const val ACTION_DELETE_TEMPLATE: String = "$PLUGIN_ID.delete_recurring_template"
-    const val ACTION_SAVE_FX_RATES: String = "$PLUGIN_ID.save_fx_rates"
     const val ACTION_EXPORT_CSV: String = "$PLUGIN_ID.export_csv"
 
     val SCHEDULE_SYNC_ACTION_IDS: Set<String> = setOf(
@@ -411,11 +399,11 @@ object LedgerPlugin : PluginModule {
         ACTION_RESTORE,
         ACTION_COPY,
         ACTION_LINK_REPAYMENT,
+        ACTION_QUICK_SETTLE,
         ACTION_SPEND_REDEEM,
         ACTION_SET_BUDGET,
         ACTION_CLEAR_BUDGET,
         ACTION_SET_BUDGET_CARRY,
-        ACTION_APPLY_BUDGET_FORWARD,
         ACTION_SET_CATEGORY_BUDGET,
         ACTION_CLEAR_CATEGORY_BUDGET,
         ACTION_CLOSE_MONTH,
@@ -427,6 +415,7 @@ object LedgerPlugin : PluginModule {
         SOURCE_SUMMARY,
         SOURCE_BUDGET,
         SOURCE_TEMPLATES,
+        SOURCE_RECURRING,
     )
 
     /** APK provider 注入的 CSV 分享实现；参数为文件名、CSV 内容与账单笔数，返回用户提示。 */
@@ -460,94 +449,11 @@ object LedgerPlugin : PluginModule {
 
     private fun today(): LocalDate = todayProvider()
 
-    /** 内置参考汇率：1 单位外币可兑换的人民币金额。 */
-    private val DEFAULT_FX_RATES: Map<String, String> = linkedMapOf(
-        "CNY" to "1",
-        "USD" to "7.20",
-        "EUR" to "7.80",
-        "JPY" to "0.048",
-        "HKD" to "0.92",
-        "GBP" to "9.10",
-    )
+    private fun sumExpenseMinor(entries: List<LedgerEntry>): Long =
+        entries.filter { it.direction == "expense" }.sumOf { it.amountMinor }
 
-    private fun normalizeCurrency(raw: String?): String? {
-        val code = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
-        return code.takeIf { it in SUPPORTED_CURRENCIES }
-    }
-
-    private fun currencyLabel(code: String): String = when (code) {
-        "CNY" -> "人民币"
-        "USD" -> "美元"
-        "EUR" -> "欧元"
-        "JPY" -> "日元"
-        "HKD" -> "港币"
-        "GBP" -> "英镑"
-        else -> code
-    }
-
-    private fun readFxRates(storage: PluginStorage): FxRates {
-        val record = storage.get(FX_COLLECTION, FX_ID) ?: return FxRates()
-        return runCatching { json.decodeFromString<FxRates>(record.payload) }
-            .getOrDefault(FxRates())
-    }
-
-    internal fun defaultFxRates(): FxRates = FxRates(rates = DEFAULT_FX_RATES)
-
-    private fun writeFxRates(storage: PluginStorage, fx: FxRates) {
-        val payload = json.encodeToString(fx)
-        if (storage.get(FX_COLLECTION, FX_ID) == null) {
-            storage.insert(FX_COLLECTION, payload, FX_ID)
-        } else {
-            storage.update(FX_COLLECTION, FX_ID, payload)
-        }
-    }
-
-    private fun validRate(raw: String?): BigDecimal? {
-        val input = raw?.trim().orEmpty()
-        if (input.isEmpty()) return null
-        val value = runCatching { BigDecimal(input) }.getOrNull() ?: return null
-        if (value <= BigDecimal.ZERO) return null
-        if (value > BigDecimal.valueOf(MAX_FX_RATE.toLong())) return null
-        return value
-    }
-
-    /** 生效汇率：内置参考值叠加用户保存的合法覆盖值；CNY 恒为 1。 */
-    private fun effectiveRates(fx: FxRates): Map<String, BigDecimal> = buildMap {
-        SUPPORTED_CURRENCIES.forEach { code ->
-            if (code == BASE_CURRENCY) {
-                put(code, BigDecimal.ONE)
-            } else {
-                val saved = validRate(fx.rates[code])
-                val builtIn = validRate(DEFAULT_FX_RATES[code]) ?: BigDecimal.ONE
-                put(code, saved ?: builtIn)
-            }
-        }
-    }
-
-    internal fun toBaseMinor(amountMinor: Long, currency: String?, fx: FxRates): Long {
-        val code = normalizeCurrency(currency) ?: return amountMinor
-        if (code == BASE_CURRENCY) return amountMinor
-        val rate = effectiveRates(fx)[code] ?: BigDecimal.ONE
-        if (rate.compareTo(BigDecimal.ONE) == 0) return amountMinor
-        return runCatching {
-            BigDecimal.valueOf(amountMinor)
-                .multiply(rate)
-                .setScale(0, RoundingMode.HALF_UP)
-                .longValueExact()
-        }.getOrElse { amountMinor }
-    }
-
-    private fun baseAmount(entry: LedgerEntry, fx: FxRates): Long =
-        toBaseMinor(entry.amountMinor, entry.currency, fx)
-
-    private fun sumExpenseMinor(entries: List<LedgerEntry>, fx: FxRates): Long =
-        entries.filter { it.direction == "expense" }.sumOf { baseAmount(it, fx) }
-
-    private fun sumIncomeMinor(entries: List<LedgerEntry>, fx: FxRates): Long =
-        entries.filter { it.direction == "income" }.sumOf { baseAmount(it, fx) }
-
-    private fun ratePlain(value: BigDecimal): String =
-        value.stripTrailingZeros().toPlainString()
+    private fun sumIncomeMinor(entries: List<LedgerEntry>): Long =
+        entries.filter { it.direction == "income" }.sumOf { it.amountMinor }
 
     override val actionHandlers: Map<String, PluginActionHandler> = mapOf(
         ACTION_SAVE to PluginActionHandler { context -> save(context) },
@@ -556,9 +462,6 @@ object LedgerPlugin : PluginModule {
         ACTION_SET_BUDGET to PluginActionHandler { context -> setBudget(context) },
         ACTION_CLEAR_BUDGET to PluginActionHandler { context -> clearBudget(context) },
         ACTION_SET_BUDGET_CARRY to PluginActionHandler { context -> setBudgetCarry(context) },
-        ACTION_APPLY_BUDGET_FORWARD to PluginActionHandler { context ->
-            applyBudgetForward(context)
-        },
         ACTION_SET_CATEGORY_BUDGET to PluginActionHandler { context -> setCategoryBudget(context) },
         ACTION_CLEAR_CATEGORY_BUDGET to PluginActionHandler { context -> clearCategoryBudget(context) },
         ACTION_DELETE to PluginActionHandler { context -> delete(context) },
@@ -568,6 +471,7 @@ object LedgerPlugin : PluginModule {
         ACTION_SHIFT to PluginActionHandler { context -> shiftPeriod(context) },
         ACTION_DRILLDOWN to PluginActionHandler { context -> drilldown(context) },
         ACTION_LINK_REPAYMENT to PluginActionHandler { context -> linkRepayment(context) },
+        ACTION_QUICK_SETTLE to PluginActionHandler { context -> quickSettle(context) },
         ACTION_CREATE_CATEGORY to PluginActionHandler { context -> createCategory(context) },
         ACTION_EDIT_CATEGORY to PluginActionHandler { context -> editCategory(context) },
         ACTION_DELETE_CATEGORY to PluginActionHandler { context -> deleteCategory(context) },
@@ -592,14 +496,13 @@ object LedgerPlugin : PluginModule {
         ACTION_SAVE_TEMPLATE to PluginActionHandler { context -> saveRecurringTemplate(context) },
         ACTION_TOGGLE_TEMPLATE to PluginActionHandler { context -> toggleRecurringTemplate(context) },
         ACTION_DELETE_TEMPLATE to PluginActionHandler { context -> deleteRecurringTemplate(context) },
-        ACTION_SAVE_FX_RATES to PluginActionHandler { context -> saveFxRates(context) },
         ACTION_EXPORT_CSV to PluginActionHandler { context -> exportCsv(context) },
     )
 
     private fun dataHandler(
         block: (PluginPageDataContext) -> PluginDataResult,
     ): PluginPageDataHandler = PluginPageDataHandler { context ->
-        // 任何页面读取账目时顺带补齐已到期的自动续费与周期模板，避免错过扣款日。
+        // 任何页面读取账目时顺带补齐已到期的定期账单，避免错过扣款日。
         context.storage?.let { storage ->
             runCatching { processDueSubscriptions(storage) }
             runCatching { processDueRecurringTemplates(storage) }
@@ -644,8 +547,8 @@ object LedgerPlugin : PluginModule {
         dataSourceKey(PLUGIN_ID, SOURCE_TEMPLATES) to dataHandler { context ->
             loadTemplates(context)
         },
-        dataSourceKey(PLUGIN_ID, SOURCE_SETTINGS) to dataHandler { context ->
-            loadSettings(context)
+        dataSourceKey(PLUGIN_ID, SOURCE_RECURRING) to dataHandler { context ->
+            loadRecurring(context)
         },
         dataSourceKey(PLUGIN_ID, SOURCE_SAVINGS) to dataHandler { context ->
             loadSavings(context)
@@ -682,7 +585,7 @@ object LedgerPlugin : PluginModule {
         }
         val rawMonth = request.arguments["month"].stringValue()?.trim().orEmpty()
         val month = if (rawMonth.isBlank()) {
-            YearMonth.now()
+            YearMonth.from(today())
         } else {
             runCatching { YearMonth.parse(rawMonth) }.getOrElse {
                 return aiToolError(
@@ -696,9 +599,8 @@ object LedgerPlugin : PluginModule {
                 ?: return@filter false
             YearMonth.from(date) == month
         }
-        val fx = readFxRates(storage)
-        val expenseMinor = sumExpenseMinor(entries, fx)
-        val incomeMinor = sumIncomeMinor(entries, fx)
+        val expenseMinor = sumExpenseMinor(entries)
+        val incomeMinor = sumIncomeMinor(entries)
         val balanceMinor = incomeMinor - expenseMinor
         val data = buildJsonObject {
             put("month", month.toString())
@@ -850,7 +752,7 @@ object LedgerPlugin : PluginModule {
         }
         val rawDate = request.arguments["date"].stringValue()?.trim().orEmpty()
         val occurredOn = if (rawDate.isBlank()) {
-            LocalDate.now().toString()
+            today().toString()
         } else {
             runCatching { LocalDate.parse(rawDate) }.getOrElse {
                 return aiToolError(
@@ -974,19 +876,14 @@ object LedgerPlugin : PluginModule {
             .getOrElse { return PluginActionResult.Failure(it.message ?: "日期不合法") }
         val note = params["note"]?.trim().orEmpty()
         if (note.length > 500) return PluginActionResult.Failure("备注最多 500 个字")
-        val rawCurrency = params["currency"]?.trim().orEmpty()
-        val requestedCurrency = if (rawCurrency.isBlank()) {
-            null
-        } else {
-            normalizeCurrency(rawCurrency)
-                ?: return PluginActionResult.Failure("不支持的币种：$rawCurrency")
+        if (params["recurring"]?.trim()?.lowercase(Locale.ROOT) == "true") {
+            return saveRecurringFromEdit(context, storage)
         }
 
         var loanKind = normalizeLoanKind(params["loanKind"])
         var counterparty = params["counterparty"]?.trim().orEmpty()
         if (counterparty.length > 40) return PluginActionResult.Failure("对方最多 40 个字")
         var linkId = params["linkId"]?.trim().orEmpty()
-        var linkedCurrency: String? = null
         if (category == LOAN_CATEGORY || category == ADVANCE_CATEGORY) {
             if (loanKind == LOAN_ADVANCE) {
                 category = ADVANCE_CATEGORY
@@ -1017,7 +914,6 @@ object LedgerPlugin : PluginModule {
             counterparty = linked.counterparty
             category = settlementCategory(loanKind)
             direction = if (loanKind == LOAN_BORROW) "expense" else "income"
-            linkedCurrency = linked.currency
         } else if (category == REIMBURSE_CATEGORY) {
             loanKind = LOAN_ADVANCE
             direction = "income"
@@ -1028,13 +924,12 @@ object LedgerPlugin : PluginModule {
 
         val now = System.currentTimeMillis()
         val id = params["id"]?.trim().orEmpty()
-        var savedCurrency = requestedCurrency ?: linkedCurrency ?: BASE_CURRENCY
         return try {
             if (id.isBlank()) {
                 val entry = LedgerEntry(
                     id = UUID.randomUUID().toString(),
                     amountMinor = amountMinor,
-                    currency = savedCurrency,
+                    currency = BASE_CURRENCY,
                     direction = direction,
                     category = category,
                     occurredOn = occurredOn,
@@ -1064,14 +959,10 @@ object LedgerPlugin : PluginModule {
                         "该支出与存钱罐核销关联，暂不支持编辑",
                     )
                 }
-                savedCurrency = requestedCurrency
-                    ?: previous?.currency?.takeIf { it.isNotBlank() }
-                    ?: linkedCurrency
-                    ?: BASE_CURRENCY
                 val entry = LedgerEntry(
                     id = id,
                     amountMinor = amountMinor,
-                    currency = savedCurrency,
+                    currency = BASE_CURRENCY,
                     direction = direction,
                     category = category,
                     occurredOn = occurredOn,
@@ -1100,7 +991,6 @@ object LedgerPlugin : PluginModule {
                     mapOf(
                         "direction" to if (direction == "income") "收入" else "支出",
                         "category" to category,
-                        "currency" to savedCurrency,
                         "date" to today().toString(),
                     ) + viewParams,
                 )
@@ -1134,31 +1024,49 @@ object LedgerPlugin : PluginModule {
     private fun setBudget(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val raw = context.request.params["amount"]?.trim().orEmpty()
-        val clear = runCatching { BigDecimal(raw).signum() == 0 }.getOrDefault(false)
-        if (clear) {
-            return clearBudgetForMonth(
-                storage,
-                YearMonth.from(parseAnchor(context.request.params["anchor"])),
-            )
+        val params = context.request.params
+        val rawAmount = params["amount"]?.trim().orEmpty()
+        if (rawAmount.isEmpty()) return PluginActionResult.Failure("请输入每月预算")
+        val amountValue = runCatching { BigDecimal(rawAmount) }.getOrNull()
+            ?: return PluginActionResult.Failure("预算金额格式不正确")
+        if (amountValue.signum() <= 0) {
+            return PluginActionResult.Failure("预算金额必须大于 0")
         }
-        val amount = runCatching { parseAmount(raw) }
+        val amount = runCatching { parseAmount(rawAmount) }
             .getOrElse { return PluginActionResult.Failure(it.message ?: "预算金额不合法") }
+        // 连续月数留空表示只保存当前月；填写后从当前月连续应用，二者共用同一个保存动作。
+        val rawMonths = params["months"]?.trim().orEmpty()
+        val months = if (rawMonths.isEmpty()) {
+            1
+        } else {
+            val parsed = rawMonths.toIntOrNull()
+            if (parsed == null || parsed !in 1..MAX_BUDGET_MONTHS) {
+                return PluginActionResult.Failure(
+                    "连续月数需为 1 到 $MAX_BUDGET_MONTHS 的整数",
+                )
+            }
+            parsed
+        }
+        val start = YearMonth.from(parseAnchor(params["anchor"]))
+        val now = System.currentTimeMillis()
         // 保存月度预算时保留结转开关与分类预算，避免互相覆盖。
-        val existing = readBudgetRecord(storage) ?: LedgerBudget(
-            amountMinor = 0L,
-            updatedAt = System.currentTimeMillis(),
-        )
-        val month = YearMonth.from(parseAnchor(context.request.params["anchor"]))
-        val budget = existing.copy(
-            monthlyBudgets = existing.monthlyBudgets + (month.toString() to amount),
-            updatedAt = System.currentTimeMillis(),
-        )
+        val existing = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
+        val updated = existing.monthlyBudgets.toMutableMap()
+        repeat(months) { offset ->
+            updated[start.plusMonths(offset.toLong()).toString()] = amount
+        }
         return runCatching {
-            writeBudget(storage, budget)
+            writeBudget(
+                storage,
+                existing.copy(monthlyBudgets = updated, updatedAt = now),
+            )
             PluginActionResult.Refresh(
-                message = "预算已保存",
-                clearInputIds = listOf("amount"),
+                message = if (months > 1) {
+                    "预算已保存，并应用到 $months 个月"
+                } else {
+                    "预算已保存"
+                },
+                clearInputIds = listOf("amount", "months"),
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("预算保存失败：${error.message ?: "未知错误"}")
@@ -1180,7 +1088,7 @@ object LedgerPlugin : PluginModule {
         val existing = readBudgetRecord(storage)
             ?: return PluginActionResult.Refresh(
                 message = "预算已清除",
-                clearInputIds = listOf("amount"),
+                clearInputIds = listOf("amount", "months"),
             )
         return runCatching {
             writeBudget(
@@ -1192,7 +1100,7 @@ object LedgerPlugin : PluginModule {
             )
             PluginActionResult.Refresh(
                 message = "预算已清除",
-                clearInputIds = listOf("amount"),
+                clearInputIds = listOf("amount", "months"),
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("预算清除失败：${error.message ?: "未知错误"}")
@@ -1230,41 +1138,6 @@ object LedgerPlugin : PluginModule {
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("预算结转设置失败：${error.message ?: "未知错误"}")
-        }
-    }
-
-    /** 把金额写入从当前月开始的连续月份，作为轻量预算模板。 */
-    private fun applyBudgetForward(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val amount = runCatching { parseAmount(params["amount"]) }
-            .getOrElse { return PluginActionResult.Failure(it.message ?: "预算金额不合法") }
-        val months = params["months"]?.trim()?.toIntOrNull()
-            ?: return PluginActionResult.Failure("请输入连续月数")
-        if (months !in 1..MAX_BUDGET_FORWARD_MONTHS) {
-            return PluginActionResult.Failure(
-                "连续月数需在 1 到 $MAX_BUDGET_FORWARD_MONTHS 之间",
-            )
-        }
-        val start = YearMonth.from(parseAnchor(params["anchor"]))
-        val now = System.currentTimeMillis()
-        val existing = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
-        val updated = existing.monthlyBudgets.toMutableMap()
-        repeat(months) { offset ->
-            updated[start.plusMonths(offset.toLong()).toString()] = amount
-        }
-        return runCatching {
-            writeBudget(
-                storage,
-                existing.copy(monthlyBudgets = updated, updatedAt = now),
-            )
-            PluginActionResult.Refresh(
-                message = "已应用到 $months 个月",
-                clearInputIds = listOf("amount", "months"),
-            )
-        }.getOrElse { error ->
-            PluginActionResult.Failure("预算应用失败：${error.message ?: "未知错误"}")
         }
     }
 
@@ -1521,9 +1394,8 @@ object LedgerPlugin : PluginModule {
                     else -> date.year == anchor.year
                 }
             }
-        val fx = readFxRates(storage)
-        val expenseMinor = sumExpenseMinor(entries, fx)
-        val incomeMinor = sumIncomeMinor(entries, fx)
+        val expenseMinor = sumExpenseMinor(entries)
+        val incomeMinor = sumIncomeMinor(entries)
         val expenseLabel = when (mode) {
             "day" -> "当日支出"
             "month" -> "本月支出"
@@ -1567,12 +1439,11 @@ object LedgerPlugin : PluginModule {
         val mode = parsePeriodMode(context.request.params["period"])
         val anchor = parseAnchor(context.request.params["anchor"])
         val entries = readAllEntries(storage)
-        val fx = readFxRates(storage)
         val current = entriesInPeriod(entries, mode, anchor)
         val previous = entriesInPeriod(entries, mode, previousAnchor(mode, anchor))
         val expenseEntries = current.filter { it.direction == "expense" }
-        val currentExpense = sumExpenseMinor(current, fx)
-        val previousExpense = sumExpenseMinor(previous, fx)
+        val currentExpense = sumExpenseMinor(current)
+        val previousExpense = sumExpenseMinor(previous)
 
         val comparisonLabel = when (mode) {
             "day" -> "较昨日"
@@ -1625,9 +1496,9 @@ object LedgerPlugin : PluginModule {
 
         val topCategory = expenseEntries
             .groupBy { it.category }
-            .mapValues { (_, items) -> items.sumOf { baseAmount(it, fx) } }
+            .mapValues { (_, items) -> items.sumOf { it.amountMinor } }
             .maxByOrNull { it.value }
-        val largest = expenseEntries.maxByOrNull { baseAmount(it, fx) }
+        val largest = expenseEntries.maxByOrNull { it.amountMinor }
 
         return PluginDataResult(
             metrics = listOf(
@@ -1636,7 +1507,7 @@ object LedgerPlugin : PluginModule {
                 PluginMetric(
                     label = "最大单笔",
                     value = largest?.let {
-                        "${it.category} ${formatMinor(baseAmount(it, fx))}"
+                        "${it.category} ${formatMinor(it.amountMinor)}"
                     } ?: "—",
                 ),
                 PluginMetric(
@@ -1661,15 +1532,14 @@ object LedgerPlugin : PluginModule {
         val mode = parsePeriodMode(context.request.params["period"])
         val anchor = parseAnchor(context.request.params["anchor"])
         val entries = readAllEntries(storage)
-        val fx = readFxRates(storage)
         val periodEntries = entriesInPeriod(entries, mode, anchor)
-        val expenseMinor = sumExpenseMinor(periodEntries, fx)
+        val expenseMinor = sumExpenseMinor(periodEntries)
         val record = readBudgetRecord(storage)
         val months = readSavingsMonths(storage)
         val month = YearMonth.from(anchor)
         val monthBudget = budgetForMonth(record, month)
         val carryMinor = if (record != null) {
-            budgetCarryMinor(entries, record, anchor, months, fx)
+            budgetCarryMinor(entries, record, anchor, months)
         } else {
             0L
         }
@@ -1697,9 +1567,8 @@ object LedgerPlugin : PluginModule {
                     PluginMetric(
                         label = "预算剩余",
                         value = formatSignedMinor(remaining),
-                        // ratio 供主页小组件的单色进度条使用；consumedRatio 让页面显示红绿双色。
+                        // 与支出/收入指标共用 LifeHubProgressBar 的单色进度条风格。
                         ratio = usedRatio,
-                        consumedRatio = usedRatio,
                         tone = if (remaining < 0L) {
                             PluginDataTone.NEGATIVE
                         } else {
@@ -1727,7 +1596,7 @@ object LedgerPlugin : PluginModule {
 
         val carryMode = effectiveCarryMode(record)
         val items = buildList {
-            addAll(buildBudgetSavingsItems(storage, anchor, entries, record, months, fx))
+            addAll(buildBudgetSavingsItems(storage, anchor, entries, record, months))
             add(
                 PluginDataItem(
                     id = "budget-carry",
@@ -1771,7 +1640,7 @@ object LedgerPlugin : PluginModule {
                 .forEach { (category, limit) ->
                     val used = periodEntries
                         .filter { it.direction == "expense" && it.category == category }
-                        .sumOf { baseAmount(it, fx) }
+                        .sumOf { it.amountMinor }
                     val categoryRemaining = limit - used
                     add(
                         PluginDataItem(
@@ -2261,7 +2130,6 @@ object LedgerPlugin : PluginModule {
                 isError = true,
             )
         val entries = readAllEntries(storage)
-        val fx = readFxRates(storage)
         val emojiByCategory = categoryEmojiMap(storage)
         val summaries = loanSummaries(entries)
         val loanIds = summaries.map { it.loan.id }.toSet()
@@ -2279,7 +2147,7 @@ object LedgerPlugin : PluginModule {
 
         val items = buildList {
             fun addLoans(group: String, list: List<LoanSummary>) {
-                val total = list.sumOf { toBaseMinor(it.remainingMinor, it.loan.currency, fx) }
+                val total = list.sumOf { it.remainingMinor }
                 list.sortedByDescending { it.loan.occurredOn }
                     .forEachIndexed { index, summary ->
                         add(
@@ -2320,29 +2188,17 @@ object LedgerPlugin : PluginModule {
             metrics = listOf(
                 PluginMetric(
                     label = "待收回",
-                    value = formatMinor(
-                        outstandingLend.sumOf {
-                            toBaseMinor(it.remainingMinor, it.loan.currency, fx)
-                        },
-                    ),
+                    value = formatMinor(outstandingLend.sumOf { it.remainingMinor }),
                     tone = PluginDataTone.POSITIVE,
                 ),
                 PluginMetric(
                     label = "待报销",
-                    value = formatMinor(
-                        outstandingAdvance.sumOf {
-                            toBaseMinor(it.remainingMinor, it.loan.currency, fx)
-                        },
-                    ),
+                    value = formatMinor(outstandingAdvance.sumOf { it.remainingMinor }),
                     tone = PluginDataTone.POSITIVE,
                 ),
                 PluginMetric(
                     label = "待归还",
-                    value = formatMinor(
-                        outstandingBorrow.sumOf {
-                            toBaseMinor(it.remainingMinor, it.loan.currency, fx)
-                        },
-                    ),
+                    value = formatMinor(outstandingBorrow.sumOf { it.remainingMinor }),
                     tone = PluginDataTone.NEGATIVE,
                 ),
                 PluginMetric(
@@ -2396,16 +2252,16 @@ object LedgerPlugin : PluginModule {
             append(" · ")
             append(loanKindLabel(kind))
             append(" ")
-            append(formatMinor(loan.amountMinor, loan.currency))
+            append(formatMinor(loan.amountMinor))
             if (summary.paidMinor > 0L) {
                 append(" · 已")
                 append(settlementVerb(kind))
                 append(" ")
-                append(formatMinor(summary.paidMinor, loan.currency))
+                append(formatMinor(summary.paidMinor))
             }
             if (summary.remainingMinor > 0L) {
                 append(" · 剩余 ")
-                append(formatMinor(summary.remainingMinor, loan.currency))
+                append(formatMinor(summary.remainingMinor))
             }
         }
         val outstanding = summary.remainingMinor > 0L
@@ -2414,7 +2270,7 @@ object LedgerPlugin : PluginModule {
             title = title,
             subtitle = subtitle,
             trailing = if (outstanding) {
-                pendingLabel(kind) + " " + formatMinor(summary.remainingMinor, loan.currency)
+                pendingLabel(kind) + " " + formatMinor(summary.remainingMinor)
             } else {
                 "已结清"
             },
@@ -2437,6 +2293,13 @@ object LedgerPlugin : PluginModule {
             ),
             actions = if (outstanding) {
                 listOf(
+                    PluginDataAction(
+                        label = "一键" + settlementVerb(kind),
+                        action = PluginAction.Host(
+                            ACTION_QUICK_SETTLE,
+                            mapOf("loanId" to loan.id),
+                        ),
+                    ),
                     PluginDataAction(
                         label = "记" + settlementVerb(kind),
                         action = PluginAction.Navigate(
@@ -2493,7 +2356,6 @@ object LedgerPlugin : PluginModule {
     ): Map<String, String> = buildMap {
         val settlement = settlementCategory(loan.loanKind)
         put("amount", plainAmount(remainingMinor))
-        put("currency", normalizeCurrency(loan.currency) ?: BASE_CURRENCY)
         put("direction", if (loan.loanKind == LOAN_BORROW) "支出" else "收入")
         put("category", settlement)
         put("categoryEmoji", emojiByCategory[settlement] ?: settlementEmoji(loan.loanKind))
@@ -2534,8 +2396,8 @@ object LedgerPlugin : PluginModule {
                     },
                     subtitle = "${loan.occurredOn} · " +
                         loanKindLabel(loan.loanKind) + " " +
-                        formatMinor(loan.amountMinor, loan.currency),
-                    trailing = "剩余 " + formatMinor(summary.remainingMinor, loan.currency),
+                        formatMinor(loan.amountMinor),
+                    trailing = "剩余 " + formatMinor(summary.remainingMinor),
                     leadingText = when (loan.loanKind) {
                         LOAN_LEND -> "💸"
                         LOAN_BORROW -> "📥"
@@ -2593,6 +2455,65 @@ object LedgerPlugin : PluginModule {
             PluginActionResult.Navigate(PAGE_LOANS)
         } else {
             PluginActionResult.Failure("关联失败，请稍后重试")
+        }
+    }
+
+    /**
+     * 一键结清：按当前剩余金额直接生成对应新账单（收款/还款/报销），日期取今天并关联原账单。
+     * 与原「记收款/记还款/记报销」相同，方向与分类由原账单借贷类型决定。
+     */
+    private fun quickSettle(context: PluginActionContext): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val loanId = context.request.params["loanId"]?.trim().orEmpty()
+        if (loanId.isBlank()) return PluginActionResult.Failure("缺少关联账单 ID")
+        val loanRecord = storage.get(COLLECTION, loanId)
+            ?: return PluginActionResult.Failure("关联账单不存在")
+        val loan = runCatching {
+            json.decodeFromString<LedgerEntry>(loanRecord.payload)
+        }.getOrNull() ?: return PluginActionResult.Failure("关联账单数据损坏")
+        if (!isLinkedRoot(loan)) {
+            return PluginActionResult.Failure("只能对借出、借入或垫付账单执行一键结清")
+        }
+        val summary = loanSummaries(readAllEntries(storage))
+            .firstOrNull { it.loan.id == loan.id }
+            ?: return PluginActionResult.Failure("关联账单不存在")
+        if (summary.remainingMinor <= 0L) {
+            return PluginActionResult.Failure("该账单已结清")
+        }
+        val kind = loan.loanKind
+        val category = settlementCategory(kind)
+        val verb = settlementVerb(kind)
+        val now = System.currentTimeMillis()
+        val entry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            amountMinor = summary.remainingMinor,
+            currency = BASE_CURRENCY,
+            direction = if (kind == LOAN_BORROW) "expense" else "income",
+            category = category,
+            occurredOn = today().toString(),
+            note = "一键$verb",
+            createdAt = now,
+            updatedAt = now,
+            loanKind = kind,
+            counterparty = loan.counterparty,
+            linkId = loan.id,
+        )
+        return runCatching {
+            storage.insert(COLLECTION, json.encodeToString(entry), entry.id)
+            runCatching { rememberCategory(storage, category, settlementEmoji(kind)) }
+            PluginActionResult.Refresh(
+                message = "已生成${category}账单 ${formatMinor(entry.amountMinor)}（${entry.occurredOn}）",
+                sourceIds = listOf(
+                    SOURCE_ENTRIES,
+                    SOURCE_LOANS,
+                    SOURCE_SUMMARY,
+                    SOURCE_INSIGHTS,
+                    SOURCE_BUDGET,
+                ),
+            )
+        }.getOrElse { error ->
+            PluginActionResult.Failure("一键$verb 失败：${error.message ?: "未知错误"}")
         }
     }
 
@@ -2672,7 +2593,7 @@ object LedgerPlugin : PluginModule {
                         val chargedOn = current.nextBillingOn
                         val now = System.currentTimeMillis()
                         val note = buildString {
-                            append("自动续费·")
+                            append("定期账单·")
                             append(current.name)
                             if (current.note.isNotBlank()) {
                                 append(" · ")
@@ -2754,14 +2675,14 @@ object LedgerPlugin : PluginModule {
         val nextRunAt = nextScheduleRunAt(storage, zone) ?: 0L
         if (charged.isNotEmpty()) {
             val totalMinor = charged.sumOf { it.amountMinor }
-            val names = charged.map { it.note.removePrefix("自动续费·").substringBefore(" · ") }
+            val names = charged.map { it.note.removePrefix("定期账单·").substringBefore(" · ") }
                 .distinct()
             val nameSummary = when {
-                names.isEmpty() -> "自动续费"
+                names.isEmpty() -> "定期账单"
                 names.size == 1 -> names.first()
                 else -> "${names.first()} 等 ${names.size} 个订单"
             }
-            val title = "自动续费已自动记账"
+            val title = "定期账单已自动记账"
             val body = if (charged.size == 1) {
                 "$nameSummary ${formatMinor(totalMinor)}，已自动记入支出"
             } else {
@@ -2776,14 +2697,14 @@ object LedgerPlugin : PluginModule {
             return PluginScheduledTaskResult(notification = null, nextRunAt = nextRunAt)
         }
         val totalMinor = generated.sumOf { it.amountMinor }
-        val names = generated.map { it.note.removePrefix("周期记账·").substringBefore(" · ") }
+        val names = generated.map { it.note.removePrefix("定期账单·").substringBefore(" · ") }
             .distinct()
         val nameSummary = when {
-            names.isEmpty() -> "周期记账"
+            names.isEmpty() -> "定期账单"
             names.size == 1 -> names.first()
             else -> "${names.first()} 等 ${names.size} 个模板"
         }
-        val title = "周期记账已自动记账"
+        val title = "定期账单已自动记账"
         val body = if (generated.size == 1) {
             "$nameSummary ${formatMinor(totalMinor)}，已自动记入账本"
         } else {
@@ -2928,6 +2849,379 @@ object LedgerPlugin : PluginModule {
         )
     }
 
+    private data class RecurringRow(
+        val enabled: Boolean,
+        val nextOn: String,
+        val title: String,
+        val item: PluginDataItem,
+    )
+
+    private fun subscriptionEditParams(
+        order: SubscriptionOrder,
+        emojiByCategory: Map<String, String>,
+    ): Map<String, String> = buildMap {
+        put("id", order.id)
+        put("recurringKind", "subscription")
+        put("recurring", "true")
+        put("amount", plainAmount(order.amountMinor))
+        put("direction", "支出")
+        put("category", order.category)
+        put(
+            "categoryEmoji",
+            order.categoryEmoji.ifBlank {
+                emojiByCategory[order.category] ?: categoryEmoji(order.category)
+            },
+        )
+        put("date", order.nextBillingOn)
+        put("cycle", order.cycle)
+        if (order.note.isNotBlank()) put("note", order.note)
+        put("returnTo", "loans")
+    }
+
+    private fun templateEditParams(
+        template: RecurringTemplate,
+        emojiByCategory: Map<String, String>,
+    ): Map<String, String> = buildMap {
+        put("id", template.id)
+        put("recurringKind", "template")
+        put("recurring", "true")
+        put("amount", plainAmount(template.amountMinor))
+        put("direction", if (template.direction == "income") "收入" else "支出")
+        put("category", template.category)
+        put(
+            "categoryEmoji",
+            template.categoryEmoji.ifBlank {
+                emojiByCategory[template.category] ?: categoryEmoji(template.category)
+            },
+        )
+        put("date", template.nextRunOn)
+        put("cycle", template.cycle)
+        if (template.note.isNotBlank()) put("note", template.note)
+        put("returnTo", "loans")
+    }
+
+    /** 特殊账单页的「定期账单」：合并自动续费订单与周期记账模板后统一展示。 */
+    private fun loadRecurring(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage ?: return PluginDataResult(
+            emptyTitle = "无法加载",
+            emptyMessage = "插件未获得私有存储授权",
+            isError = true,
+        )
+        val emojiByCategory = categoryEmojiMap(storage)
+        val orders = readSubscriptions(storage)
+        val templates = readRecurringTemplates(storage)
+
+        val orderRows = orders.map { order ->
+            val emoji = order.categoryEmoji.ifBlank {
+                emojiByCategory[order.category] ?: categoryEmoji(order.category)
+            }
+            val subtitle = buildString {
+                append("支出 · ")
+                append(order.category)
+                append(" · ")
+                append(cycleLabel(order.cycle))
+                append(" · 下次 ")
+                append(formatMonthDay(order.nextBillingOn))
+                append(" ")
+                append(order.notifyTime)
+            }
+            val footer = buildString {
+                if (!order.enabled) append("已暂停")
+                if (order.lastChargedOn.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append("上次记账 ${formatMonthDay(order.lastChargedOn)}")
+                }
+                if (order.note.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(order.note)
+                }
+            }
+            RecurringRow(
+                enabled = order.enabled,
+                nextOn = order.nextBillingOn,
+                title = order.name,
+                item = PluginDataItem(
+                    id = order.id,
+                    title = order.name,
+                    subtitle = subtitle,
+                    trailing = formatMinor(order.amountMinor),
+                    leadingText = emoji,
+                    groupTitle = if (order.enabled) "生效中" else "已暂停",
+                    footer = footer,
+                    badge = if (order.enabled) "定期账单" else "已暂停",
+                    clickAction = PluginAction.Navigate(
+                        PAGE_EDIT,
+                        subscriptionEditParams(order, emojiByCategory),
+                    ),
+                    actions = listOf(
+                        PluginDataAction(
+                            label = if (order.enabled) "暂停" else "恢复",
+                            action = PluginAction.Host(
+                                ACTION_TOGGLE_SUBSCRIPTION,
+                                mapOf(
+                                    "id" to order.id,
+                                    "enabled" to (!order.enabled).toString(),
+                                ),
+                            ),
+                        ),
+                        PluginDataAction(
+                            label = "删除",
+                            action = PluginAction.Host(
+                                ACTION_DELETE_SUBSCRIPTION,
+                                mapOf("id" to order.id),
+                                confirm = PluginConfirmDialog(
+                                    title = "删除定期账单",
+                                    message = "删除「${order.name}」后不再自动记账，已生成的记录会保留。",
+                                    confirmLabel = "删除",
+                                    cancelLabel = "取消",
+                                ),
+                            ),
+                        ),
+                    ),
+                    actionsInMenu = true,
+                ),
+            )
+        }
+
+        val templateRows = templates.map { template ->
+            val emoji = template.categoryEmoji.ifBlank {
+                emojiByCategory[template.category] ?: categoryEmoji(template.category)
+            }
+            val isIncome = template.direction == "income"
+            val subtitle = buildString {
+                append(if (isIncome) "收入" else "支出")
+                append(" · ")
+                append(template.category)
+                append(" · ")
+                append(templateCycleLabel(template.cycle))
+                append(" · 下次 ")
+                append(formatMonthDay(template.nextRunOn))
+            }
+            val footer = buildString {
+                if (!template.enabled) append("已暂停")
+                if (template.lastGeneratedOn.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append("上次记账 ${formatMonthDay(template.lastGeneratedOn)}")
+                }
+                if (template.note.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(template.note)
+                }
+            }
+            RecurringRow(
+                enabled = template.enabled,
+                nextOn = template.nextRunOn,
+                title = template.name,
+                item = PluginDataItem(
+                    id = template.id,
+                    title = template.name,
+                    subtitle = subtitle,
+                    trailing = formatMinor(template.amountMinor),
+                    leadingText = if (isIncome) "💰" else emoji,
+                    groupTitle = if (template.enabled) "生效中" else "已暂停",
+                    footer = footer,
+                    badge = if (template.enabled) "定期账单" else "已暂停",
+                    clickAction = PluginAction.Navigate(
+                        PAGE_EDIT,
+                        templateEditParams(template, emojiByCategory),
+                    ),
+                    actions = listOf(
+                        PluginDataAction(
+                            label = if (template.enabled) "暂停" else "恢复",
+                            action = PluginAction.Host(
+                                ACTION_TOGGLE_TEMPLATE,
+                                mapOf(
+                                    "id" to template.id,
+                                    "enabled" to (!template.enabled).toString(),
+                                ),
+                            ),
+                        ),
+                        PluginDataAction(
+                            label = "删除",
+                            action = PluginAction.Host(
+                                ACTION_DELETE_TEMPLATE,
+                                mapOf("id" to template.id),
+                                confirm = PluginConfirmDialog(
+                                    title = "删除定期账单",
+                                    message = "删除「${template.name}」后不再自动记账，已生成的记录会保留。",
+                                    confirmLabel = "删除",
+                                    cancelLabel = "取消",
+                                ),
+                            ),
+                        ),
+                    ),
+                    actionsInMenu = true,
+                ),
+            )
+        }
+
+        val rows = (orderRows + templateRows).sortedWith(
+            compareBy<RecurringRow> { !it.enabled }
+                .thenBy { it.nextOn }
+                .thenBy { it.title },
+        )
+        val activeOrders = orders.filter { it.enabled }
+        val activeTemplates = templates.filter { it.enabled }
+        val monthlyExpense = activeOrders.sumOf {
+            monthlyEquivalentMinor(it.amountMinor, it.cycle)
+        } + activeTemplates.filter { it.direction != "income" }
+            .sumOf { monthlyEquivalentMinor(it.amountMinor, it.cycle) }
+        val monthlyIncome = activeTemplates.filter { it.direction == "income" }
+            .sumOf { monthlyEquivalentMinor(it.amountMinor, it.cycle) }
+        val nextDate = (activeOrders.map { it.nextBillingOn } + activeTemplates.map { it.nextRunOn })
+            .mapNotNull { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
+            .minOrNull()
+        return PluginDataResult(
+            items = rows.map { it.item }.take(PluginDataLimits.MAX_ITEMS),
+            metrics = listOf(
+                PluginMetric(
+                    label = "生效账单",
+                    value = "${activeOrders.size + activeTemplates.size} 个",
+                ),
+                PluginMetric(
+                    label = "每月支出",
+                    value = formatMinor(monthlyExpense),
+                    tone = PluginDataTone.NEGATIVE,
+                ),
+                PluginMetric(
+                    label = "每月收入",
+                    value = formatMinor(monthlyIncome),
+                    tone = PluginDataTone.POSITIVE,
+                ),
+                PluginMetric(
+                    label = "下次记账",
+                    value = nextDate?.let { formatMonthDay(it.toString()) } ?: "—",
+                ),
+            ),
+            emptyTitle = "还没有定期账单",
+            emptyMessage = "点击“新建定期账单”，或在记一笔页面打开“设为定期账单”开关。",
+        )
+    }
+
+    /**
+     * 记一笔页打开「定期账单」开关后保存：复用当前金额、方向、分类、备注与日期，
+     * 按周期写入定期账单（新账单合并进周期模板集合，旧的自动续费订单仍保留在原集合）。
+     */
+    private fun saveRecurringFromEdit(
+        context: PluginActionContext,
+        storage: PluginStorage,
+    ): PluginActionResult {
+        val params = context.request.params
+        val amountMinor = runCatching { parseAmount(params["amount"]) }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "金额不合法") }
+        val direction = runCatching { parseDirection(params["direction"]) }
+            .getOrElse { return PluginActionResult.Failure(it.message ?: "收支方向不合法") }
+        val category = params["category"]?.trim().orEmpty()
+        if (category.isBlank()) return PluginActionResult.Failure("分类不能为空")
+        if (category.length > 40) return PluginActionResult.Failure("分类最多 40 个字")
+        val categoryEmoji = params["categoryEmoji"]?.trim().orEmpty()
+        if (categoryEmoji.length > 8) return PluginActionResult.Failure("分类图标不合法")
+        val nextDate = runCatching {
+            params["date"]?.trim()?.takeIf { it.isNotEmpty() }?.let(::parseDate)
+                ?: today().toString()
+        }.getOrElse { return PluginActionResult.Failure(it.message ?: "日期不合法") }
+        val cycle = normalizeCycle(params["cycle"]).ifBlank { CYCLE_MONTHLY }
+        val note = params["note"]?.trim().orEmpty()
+        if (note.length > MAX_TEMPLATE_NOTE_LENGTH) {
+            return PluginActionResult.Failure("备注最多 $MAX_TEMPLATE_NOTE_LENGTH 个字")
+        }
+        val id = params["id"]?.trim().orEmpty()
+        val kind = params["recurringKind"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val now = System.currentTimeMillis()
+
+        // 编辑旧的自动续费订单时继续更新 subscriptions，保留名称、提醒时间与启用状态。
+        val existingSubscription = if (kind == "subscription" || id.startsWith("sub_")) {
+            readSubscriptions(storage).firstOrNull { it.id == id }
+        } else {
+            null
+        }
+        if (existingSubscription != null) {
+            if (direction == "income") {
+                return PluginActionResult.Failure("续费订单仅支持支出，请删除后新建定期收入账单")
+            }
+            val updated = existingSubscription.copy(
+                category = category,
+                categoryEmoji = categoryEmoji,
+                amountMinor = amountMinor,
+                cycle = cycle,
+                nextBillingOn = nextDate,
+                note = note,
+                updatedAt = now,
+            )
+            return runCatching {
+                storage.update(
+                    SUBSCRIPTION_COLLECTION,
+                    existingSubscription.id,
+                    json.encodeToString(updated),
+                )
+                runCatching { rememberCategory(storage, category, categoryEmoji) }
+                PluginActionResult.Navigate(PAGE_LOANS)
+            }.getOrElse { error ->
+                PluginActionResult.Failure("定期账单保存失败：${error.message ?: "未知错误"}")
+            }
+        }
+
+        val existingList = readRecurringTemplates(storage)
+        val existing = id.takeIf { it.isNotBlank() }
+            ?.let { templateId -> existingList.firstOrNull { it.id == templateId } }
+        if (id.isNotBlank() && existing == null) {
+            return PluginActionResult.Failure("定期账单不存在")
+        }
+        if (existing == null && existingList.size >= MAX_TEMPLATES) {
+            return PluginActionResult.Failure("最多只能创建 $MAX_TEMPLATES 个定期账单")
+        }
+        val nextLocal = LocalDate.parse(nextDate)
+        val dayOfMonth = if (cycle == CYCLE_WEEKLY) 0 else nextLocal.dayOfMonth
+        val monthOfYear = if (cycle == CYCLE_YEARLY) nextLocal.monthValue else 0
+        val weekday = if (cycle == CYCLE_WEEKLY) nextLocal.dayOfWeek.value else 0
+        val template = if (existing == null) {
+            RecurringTemplate(
+                id = "tpl_${UUID.randomUUID()}",
+                name = category,
+                direction = direction,
+                amountMinor = amountMinor,
+                category = category,
+                categoryEmoji = categoryEmoji,
+                note = note,
+                cycle = cycle,
+                nextRunOn = nextDate,
+                dayOfMonth = dayOfMonth,
+                monthOfYear = monthOfYear,
+                weekday = weekday,
+                enabled = true,
+                createdAt = now,
+                updatedAt = now,
+            )
+        } else {
+            existing.copy(
+                // 从记一笔页创建的定期账单以分类名作为名称；改名分类时同步更新标题，手动命名的旧模板保持不变。
+                name = if (existing.name == existing.category) category else existing.name,
+                direction = direction,
+                amountMinor = amountMinor,
+                category = category,
+                categoryEmoji = categoryEmoji,
+                note = note,
+                cycle = cycle,
+                nextRunOn = nextDate,
+                dayOfMonth = dayOfMonth,
+                monthOfYear = monthOfYear,
+                weekday = weekday,
+                updatedAt = now,
+            )
+        }
+        return runCatching {
+            if (existing == null) {
+                storage.insert(RECURRING_COLLECTION, json.encodeToString(template), template.id)
+            } else {
+                storage.update(RECURRING_COLLECTION, template.id, json.encodeToString(template))
+            }
+            runCatching { rememberCategory(storage, category, categoryEmoji) }
+            PluginActionResult.Navigate(PAGE_LOANS)
+        }.getOrElse { error ->
+            PluginActionResult.Failure("定期账单保存失败：${error.message ?: "未知错误"}")
+        }
+    }
+
     private fun saveSubscription(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
@@ -3023,8 +3317,8 @@ object LedgerPlugin : PluginModule {
                 json.encodeToString(order.copy(enabled = enabled, updatedAt = System.currentTimeMillis())),
             )
             PluginActionResult.Refresh(
-                message = if (enabled) "已恢复自动续费" else "已暂停自动续费",
-                sourceIds = listOf(SOURCE_SUBSCRIPTIONS),
+                message = if (enabled) "已恢复定期账单" else "已暂停定期账单",
+                sourceIds = listOf(SOURCE_SUBSCRIPTIONS, SOURCE_RECURRING),
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("续费订单状态更新失败：${error.message ?: "未知错误"}")
@@ -3044,8 +3338,8 @@ object LedgerPlugin : PluginModule {
                 PluginActionResult.Navigate(PAGE_SUBSCRIPTIONS)
             } else {
                 PluginActionResult.Refresh(
-                    message = "已删除续费订单「${existing.name}」",
-                    sourceIds = listOf(SOURCE_SUBSCRIPTIONS),
+                    message = "已删除定期账单「${existing.name}」",
+                    sourceIds = listOf(SOURCE_SUBSCRIPTIONS, SOURCE_RECURRING),
                 )
             }
         }.getOrElse { error ->
@@ -3118,7 +3412,6 @@ object LedgerPlugin : PluginModule {
         budget: LedgerBudget,
         anchor: LocalDate,
         months: List<SavingsMonth> = emptyList(),
-        fx: FxRates = FxRates(),
     ): Long {
         if (YearMonth.from(anchor) != YearMonth.from(today())) return 0L
         val previousMonth = YearMonth.from(anchor).minusMonths(1)
@@ -3132,7 +3425,6 @@ object LedgerPlugin : PluginModule {
         if (previousBudget <= 0L) return 0L
         val previousExpense = sumExpenseMinor(
             entriesInPeriod(entries, "month", previousMonth.atDay(1)),
-            fx,
         )
         val difference = previousBudget - previousExpense
         return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
@@ -3144,7 +3436,6 @@ object LedgerPlugin : PluginModule {
         budget: LedgerBudget,
         month: YearMonth,
         months: List<SavingsMonth>,
-        fx: FxRates = FxRates(),
     ): Long {
         val previousMonth = month.minusMonths(1)
         // 已关闭月份以月结记录为准，不再受当前 carryMode 影响。
@@ -3157,7 +3448,6 @@ object LedgerPlugin : PluginModule {
         if (previousBudget <= 0L) return 0L
         val previousExpense = sumExpenseMinor(
             entriesInPeriod(entries, "month", previousMonth.atDay(1)),
-            fx,
         )
         val difference = previousBudget - previousExpense
         return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
@@ -3169,7 +3459,6 @@ object LedgerPlugin : PluginModule {
         entries: List<LedgerEntry>,
         record: LedgerBudget?,
         months: List<SavingsMonth>,
-        fx: FxRates = FxRates(),
     ): List<PluginDataItem> {
         if (record == null) return emptyList()
         val currentMonth = YearMonth.from(today())
@@ -3178,10 +3467,9 @@ object LedgerPlugin : PluginModule {
         val previousBudget = budgetForMonth(record, previousMonth)
         val previousClose = months.firstOrNull { it.month == previousMonth.toString() }
         val previousSurplus = if (previousBudget > 0L) {
-            previousBudget + closingCarryInMinor(entries, record, previousMonth, months, fx) -
+            previousBudget + closingCarryInMinor(entries, record, previousMonth, months) -
                 sumExpenseMinor(
                     entriesInPeriod(entries, "month", previousMonth.atDay(1)),
-                    fx,
                 )
         } else {
             0L
@@ -3198,10 +3486,9 @@ object LedgerPlugin : PluginModule {
                 val closeMonth = runCatching { YearMonth.parse(close.month) }.getOrNull()
                     ?: return@let null
                 val recomputed = budgetForMonth(record, closeMonth) +
-                    closingCarryInMinor(entries, record, closeMonth, months, fx) -
+                    closingCarryInMinor(entries, record, closeMonth, months) -
                     sumExpenseMinor(
                         entriesInPeriod(entries, "month", closeMonth.atDay(1)),
-                        fx,
                     )
                 val difference = recomputed - close.amountMinor
                 val adjusted = transfers.any { transfer ->
@@ -3403,15 +3690,14 @@ object LedgerPlugin : PluginModule {
         val now = System.currentTimeMillis()
         val budget = readBudgetRecord(storage) ?: LedgerBudget(amountMinor = 0L, updatedAt = now)
         val entries = readAllEntries(storage)
-        val fx = readFxRates(storage)
         val months = readSavingsMonths(storage)
         val pots = readSavingsPots(storage)
         val transfers = readSavingsTransfers(storage)
         val budgetMinor = budgetForMonth(budget, month)
-        val carryIn = closingCarryInMinor(entries, budget, month, months, fx)
+        val carryIn = closingCarryInMinor(entries, budget, month, months)
         val monthEntries = entriesInPeriod(entries, "month", month.atDay(1))
-        val income = sumIncomeMinor(monthEntries, fx)
-        val expense = sumExpenseMinor(monthEntries, fx)
+        val income = sumIncomeMinor(monthEntries)
+        val expense = sumExpenseMinor(monthEntries)
         val surplus = budgetMinor + carryIn - expense
 
         if (requestedMode == "adjust") {
@@ -3618,10 +3904,9 @@ object LedgerPlugin : PluginModule {
                     .thenByDescending { it.updatedAt },
             )
 
-        val fx = readFxRates(storage)
-        val periodExpenseMinor = sumExpenseMinor(periodEntries, fx)
-        val periodIncomeMinor = sumIncomeMinor(periodEntries, fx)
-        val expenseMinor = sumExpenseMinor(entries, fx)
+        val periodExpenseMinor = sumExpenseMinor(periodEntries)
+        val periodIncomeMinor = sumIncomeMinor(periodEntries)
+        val expenseMinor = sumExpenseMinor(entries)
         val maxMinor = maxOf(periodExpenseMinor, periodIncomeMinor, 1L).toFloat()
         // 顶部摘要只反映所选周期，不随搜索与方向筛选变化，避免“结余”被筛选为 0 造成误解。
         val metrics = buildList {
@@ -3653,7 +3938,6 @@ object LedgerPlugin : PluginModule {
                 if (budgetRecord != null && monthBudget > 0L) {
                     val monthExpense = sumExpenseMinor(
                         entriesInPeriod(allEntries, "month", anchor),
-                        fx,
                     )
                     val availableMinor = monthBudget +
                         budgetCarryMinor(
@@ -3661,7 +3945,6 @@ object LedgerPlugin : PluginModule {
                             budgetRecord,
                             anchor,
                             readSavingsMonths(storage),
-                            fx,
                         )
                     val remaining = availableMinor - monthExpense
                     val usedRatio = if (availableMinor > 0L) {
@@ -3673,9 +3956,8 @@ object LedgerPlugin : PluginModule {
                         PluginMetric(
                             label = "预算剩余",
                             value = formatSignedMinor(remaining),
-                            // ratio 供主页小组件的单色进度条使用；consumedRatio 让页面显示红绿双色。
+                            // 与支出/收入指标共用 LifeHubProgressBar 的单色进度条风格。
                             ratio = usedRatio,
-                            consumedRatio = usedRatio,
                             tone = if (remaining < 0L) {
                                 PluginDataTone.NEGATIVE
                             } else {
@@ -3686,7 +3968,7 @@ object LedgerPlugin : PluginModule {
                 }
             }
             if (query.isNotBlank() || directionFilter != null) {
-                val filteredIncome = sumIncomeMinor(entries, fx)
+                val filteredIncome = sumIncomeMinor(entries)
                 val value = when (directionFilter) {
                     "income" -> "${entries.size} 笔 · 收入 ${formatMinor(filteredIncome)}"
                     "expense" -> "${entries.size} 笔 · 支出 ${formatMinor(expenseMinor)}"
@@ -3707,8 +3989,7 @@ object LedgerPlugin : PluginModule {
         val items = entries.groupBy { it.occurredOn }
             .flatMap { (date, dayEntries) ->
                 val dayNet = dayEntries.sumOf { entry ->
-                    val base = baseAmount(entry, fx)
-                    if (entry.direction == "income") base else -base
+                    if (entry.direction == "income") entry.amountMinor else -entry.amountMinor
                 }
                 val groupTitle = formatGroupDate(date)
                 val groupTotal = formatSignedMinor(dayNet)
@@ -3728,8 +4009,8 @@ object LedgerPlugin : PluginModule {
         return PluginDataResult(
             items = items,
             metrics = metrics,
-            bars = buildBars(mode, anchor, entries, fx),
-            segments = buildSegments(entries, expenseMinor, fx),
+            bars = buildBars(mode, anchor, entries),
+            segments = buildSegments(entries, expenseMinor),
             chartTotal = formatMinor(expenseMinor),
             periodLabel = periodLabel,
             emptyTitle = when {
@@ -3751,14 +4032,13 @@ object LedgerPlugin : PluginModule {
         mode: String,
         anchor: LocalDate,
         entries: List<LedgerEntry>,
-        fx: FxRates,
     ): List<PluginBar> {
         val expenses = entries.filter { it.direction == "expense" }
         if (expenses.isEmpty()) return emptyList()
 
         val grouped: Map<String, Long> = when (mode) {
             "day" -> expenses.groupBy { it.category }
-                .mapValues { (_, items) -> items.sumOf { baseAmount(it, fx) } }
+                .mapValues { (_, items) -> items.sumOf { it.amountMinor } }
                 .entries
                 .sortedByDescending { it.value }
                 .take(10)
@@ -3772,7 +4052,7 @@ object LedgerPlugin : PluginModule {
                             runCatching { LocalDate.parse(entry.occurredOn).dayOfMonth }
                                 .getOrNull() == day
                         }
-                        .sumOf { baseAmount(it, fx) }
+                        .sumOf { it.amountMinor }
                 }
             }
 
@@ -3782,7 +4062,7 @@ object LedgerPlugin : PluginModule {
                         runCatching { LocalDate.parse(entry.occurredOn).monthValue }
                             .getOrNull() == month
                     }
-                    .sumOf { baseAmount(it, fx) }
+                    .sumOf { it.amountMinor }
             }
         }
 
@@ -3799,13 +4079,12 @@ object LedgerPlugin : PluginModule {
     private fun buildSegments(
         entries: List<LedgerEntry>,
         expenseMinor: Long,
-        fx: FxRates,
     ): List<PluginSegment> {
         if (expenseMinor <= 0L) return emptyList()
 
         val totals = entries.filter { it.direction == "expense" }
             .groupBy { it.category }
-            .mapValues { (_, items) -> items.sumOf { baseAmount(it, fx) } }
+            .mapValues { (_, items) -> items.sumOf { it.amountMinor } }
             .entries
             .sortedByDescending { it.value }
 
@@ -3905,9 +4184,9 @@ object LedgerPlugin : PluginModule {
         else -> "📦"
     }
 
-    private fun formatSignedMinor(minor: Long, currency: String = "CNY"): String {
+    private fun formatSignedMinor(minor: Long): String {
         val sign = if (minor < 0) "-" else "+"
-        return sign + formatMinor(kotlin.math.abs(minor), currency)
+        return sign + formatMinor(kotlin.math.abs(minor))
     }
 
     private fun editParams(
@@ -3918,7 +4197,6 @@ object LedgerPlugin : PluginModule {
         putAll(returnParams)
         put("id", entry.id)
         put("amount", BigDecimal.valueOf(entry.amountMinor, 2).setScale(2).toPlainString())
-        put("currency", normalizeCurrency(entry.currency) ?: BASE_CURRENCY)
         put("direction", if (entry.direction == "income") "收入" else "支出")
         put("category", entry.category)
         put("categoryEmoji", emojiByCategory[entry.category] ?: categoryEmoji(entry.category))
@@ -3930,19 +4208,12 @@ object LedgerPlugin : PluginModule {
     }
 
     private fun formatAmount(entry: LedgerEntry): String {
-        val symbol = if (entry.currency == "CNY") "¥" else "${entry.currency} "
         val sign = if (entry.direction == "income") "+" else "-"
-        return sign + symbol + BigDecimal.valueOf(entry.amountMinor, 2)
-            .setScale(2)
-            .toPlainString()
+        return sign + formatMinor(entry.amountMinor)
     }
 
-    private fun formatMinor(amountMinor: Long, currency: String = "CNY"): String {
-        val symbol = if (currency == "CNY") "¥" else "$currency "
-        return symbol + BigDecimal.valueOf(amountMinor, 2)
-            .setScale(2)
-            .toPlainString()
-    }
+    private fun formatMinor(amountMinor: Long): String =
+        "¥" + BigDecimal.valueOf(amountMinor, 2).setScale(2).toPlainString()
 
     // ---- 存钱罐：阶段 2（手动存取、列表、详情） ----
 
@@ -3972,10 +4243,9 @@ object LedgerPlugin : PluginModule {
         if (it.direction == SAVINGS_DIRECTION_IN) it.amountMinor else -it.amountMinor
     }
 
-    private fun netCashflowMinor(entries: List<LedgerEntry>, fx: FxRates = FxRates()): Long =
+    private fun netCashflowMinor(entries: List<LedgerEntry>): Long =
         entries.sumOf { entry ->
-            val base = baseAmount(entry, fx)
-            if (entry.direction == "income") base else -base
+            if (entry.direction == "income") entry.amountMinor else -entry.amountMinor
         }
 
     private fun potParams(pot: SavingsPot): Map<String, String> = buildMap {
@@ -4051,7 +4321,7 @@ object LedgerPlugin : PluginModule {
             ?.let { id -> pots.firstOrNull { it.id == id && !it.archived } }
         val active = pots.filter { !it.archived }
         val totalSaved = savingsTotalMinor(transfers)
-        val available = netCashflowMinor(readAllEntries(storage), readFxRates(storage)) - totalSaved
+        val available = netCashflowMinor(readAllEntries(storage)) - totalSaved
         val monthlyPlan = active.sumOf { it.monthlyPlanMinor }
         val achieved = active.count { pot ->
             pot.targetMinor > 0L && savingsBalanceMinor(transfers, pot.id) >= pot.targetMinor
@@ -4512,7 +4782,6 @@ object LedgerPlugin : PluginModule {
     private fun roundUpAmountMinor(
         entries: List<LedgerEntry>,
         month: YearMonth,
-        fx: FxRates = FxRates(),
     ): Long {
         val dailyExpenses = entries
             .filter { it.direction == "expense" }
@@ -4522,7 +4791,7 @@ object LedgerPlugin : PluginModule {
                 }.getOrDefault(false)
             }
             .groupBy { it.occurredOn }
-            .mapValues { (_, items) -> items.sumOf { baseAmount(it, fx) } }
+            .mapValues { (_, items) -> items.sumOf { it.amountMinor } }
         return dailyExpenses.values.sumOf { total ->
             val remainder = total % 100L
             if (remainder == 0L) 0L else 100L - remainder
@@ -4541,9 +4810,8 @@ object LedgerPlugin : PluginModule {
         val pots = readSavingsPots(storage)
         if (pots.isEmpty()) return
         val entries = readAllEntries(storage)
-        val fx = readFxRates(storage)
         val existing = readSavingsTransfers(storage).toMutableList()
-        var available = netCashflowMinor(entries, fx) - savingsTotalMinor(existing)
+        var available = netCashflowMinor(entries) - savingsTotalMinor(existing)
         val now = System.currentTimeMillis()
         val pending = mutableListOf<SavingsTransfer>()
 
@@ -4580,7 +4848,7 @@ object LedgerPlugin : PluginModule {
                     it.potId == pot.id && it.source == SAVINGS_SOURCE_ROUND_UP && it.note == note
                 }
                 if (!exists) {
-                    val amount = roundUpAmountMinor(entries, previousMonth, fx)
+                    val amount = roundUpAmountMinor(entries, previousMonth)
                     if (amount > 0L && available >= amount) {
                         pending += SavingsTransfer(
                             id = "st_${UUID.randomUUID()}",
@@ -4756,7 +5024,7 @@ object LedgerPlugin : PluginModule {
         ) {
             return
         }
-        val available = netCashflowMinor(readAllEntries(storage), readFxRates(storage)) -
+        val available = netCashflowMinor(readAllEntries(storage)) -
             savingsTotalMinor(transfers)
         if (available < pot.monthlyPlanMinor) return
         val transfer = SavingsTransfer(
@@ -4815,85 +5083,13 @@ object LedgerPlugin : PluginModule {
         }
     }
 
-    // ---- 多币种与设置 ----
-
-    private fun loadSettings(context: PluginPageDataContext): PluginDataResult {
-        val storage = context.storage
-            ?: return PluginDataResult(
-                emptyTitle = "无法加载",
-                emptyMessage = "插件未获得私有存储授权",
-                isError = true,
-            )
-        val fx = readFxRates(storage)
-        val rates = effectiveRates(fx)
-        val foreign = SUPPORTED_CURRENCIES.filter { it != BASE_CURRENCY }
-        val fieldValues = foreign.associate { code ->
-            "rate_${code.lowercase(Locale.ROOT)}" to ratePlain(rates.getValue(code))
-        }
-        val metrics = foreign.map { code ->
-            PluginMetric(
-                label = "${currencyLabel(code)} $code",
-                value = "¥${ratePlain(rates.getValue(code))}",
-            )
-        }
-        return PluginDataResult(
-            metrics = metrics,
-            fieldValues = fieldValues,
-            emptyTitle = "汇率设置",
-            emptyMessage = "",
-        )
-    }
-
-    private fun saveFxRates(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val existing = readFxRates(storage)
-        val updated = linkedMapOf<String, String>()
-        updated[BASE_CURRENCY] = "1"
-        SUPPORTED_CURRENCIES.filter { it != BASE_CURRENCY }.forEach { code ->
-            val key = "rate_${code.lowercase(Locale.ROOT)}"
-            val raw = params[key]?.trim().orEmpty()
-            val current = validRate(existing.rates[code])
-                ?: validRate(DEFAULT_FX_RATES[code])
-                ?: BigDecimal.ONE
-            if (raw.isEmpty()) {
-                updated[code] = ratePlain(current)
-            } else {
-                val value = validRate(raw)
-                    ?: return PluginActionResult.Failure(
-                        "${currencyLabel(code)}汇率格式不正确，应为大于 0 的数字",
-                    )
-                updated[code] = ratePlain(value)
-            }
-        }
-        val now = System.currentTimeMillis()
-        return runCatching {
-            writeFxRates(storage, FxRates(rates = updated, updatedAt = now))
-            PluginActionResult.Refresh(
-                message = "汇率已保存，汇总与预算将按新汇率折算",
-                sourceIds = listOf(
-                    SOURCE_SETTINGS,
-                    SOURCE_ENTRIES,
-                    SOURCE_SUMMARY,
-                    SOURCE_INSIGHTS,
-                    SOURCE_BUDGET,
-                ),
-            )
-        }.getOrElse { error ->
-            PluginActionResult.Failure("汇率保存失败：${error.message ?: "未知错误"}")
-        }
-    }
-
     // ---- CSV 导出与分享 ----
 
-    internal fun buildLedgerCsv(entries: List<LedgerEntry>, fx: FxRates = defaultFxRates()): String {
+    internal fun buildLedgerCsv(entries: List<LedgerEntry>): String {
         val header = listOf(
             "日期",
             "类型",
             "金额",
-            "币种",
-            "折合人民币",
             "分类",
             "备注",
             "借贷标记",
@@ -4907,8 +5103,6 @@ object LedgerPlugin : PluginModule {
                 entry.occurredOn,
                 if (entry.direction == "income") "收入" else "支出",
                 plainAmount(entry.amountMinor),
-                normalizeCurrency(entry.currency) ?: BASE_CURRENCY,
-                plainAmount(toBaseMinor(entry.amountMinor, entry.currency, fx)),
                 entry.category,
                 entry.note,
                 if (entry.loanKind.isBlank()) "" else loanKindLabel(entry.loanKind),
@@ -4938,7 +5132,7 @@ object LedgerPlugin : PluginModule {
                 .thenByDescending { it.updatedAt },
         )
         if (entries.isEmpty()) return PluginActionResult.ShowMessage("还没有可导出的账单")
-        val csv = buildLedgerCsv(entries, readFxRates(storage))
+        val csv = buildLedgerCsv(entries)
         val fileName = "lifehub_ledger_${today().format(DateTimeFormatter.BASIC_ISO_DATE)}.csv"
         val handler = csvExportHandler
             ?: return PluginActionResult.ShowMessage(
@@ -4998,18 +5192,17 @@ object LedgerPlugin : PluginModule {
             val state = readBudgetAlertState(storage)
             val notified = (if (state.month == monthKey) state.notified else emptySet()).toMutableSet()
             val record = readBudgetRecord(storage) ?: return@transaction
-            val fx = readFxRates(storage)
             val entries = readAllEntries(storage)
             val months = readSavingsMonths(storage)
             val monthEntries = entriesInPeriod(entries, "month", date)
             val scopes = mutableListOf<BudgetAlertScope>()
             val available = budgetForMonth(record, month) +
-                budgetCarryMinor(entries, record, date, months, fx)
+                budgetCarryMinor(entries, record, date, months)
             if (available > 0L) {
                 scopes += BudgetAlertScope(
                     key = "total",
                     label = "本月预算",
-                    usedMinor = sumExpenseMinor(monthEntries, fx),
+                    usedMinor = sumExpenseMinor(monthEntries),
                     budgetMinor = available,
                 )
             }
@@ -5017,7 +5210,7 @@ object LedgerPlugin : PluginModule {
                 if (limit > 0L) {
                     val used = monthEntries
                         .filter { it.direction == "expense" && it.category == category }
-                        .sumOf { baseAmount(it, fx) }
+                        .sumOf { it.amountMinor }
                     scopes += BudgetAlertScope(
                         key = "category:$category",
                         label = "${category}预算",
@@ -5093,12 +5286,14 @@ object LedgerPlugin : PluginModule {
         when (raw?.trim()?.lowercase(Locale.ROOT)) {
             CYCLE_WEEKLY, "每周", "周" -> CYCLE_WEEKLY
             CYCLE_MONTHLY, "每月", "月" -> CYCLE_MONTHLY
+            CYCLE_QUARTERLY, "每季度", "每季", "季度", "季" -> CYCLE_QUARTERLY
             CYCLE_YEARLY, "每年", "年" -> CYCLE_YEARLY
             else -> ""
         }
 
     private fun templateCycleLabel(cycle: String): String = when (cycle) {
         CYCLE_WEEKLY -> "每周"
+        CYCLE_QUARTERLY -> "每季度"
         CYCLE_YEARLY -> "每年"
         else -> "每月"
     }
@@ -5117,6 +5312,11 @@ object LedgerPlugin : PluginModule {
                 val year = runOn.year + 1
                 runCatching { LocalDate.of(year, month, day) }
                     .getOrElse { YearMonth.of(year, month).atEndOfMonth() }
+            }
+            CYCLE_QUARTERLY -> {
+                val day = if (template.dayOfMonth in 1..31) template.dayOfMonth else runOn.dayOfMonth
+                val nextMonth = YearMonth.from(runOn).plusMonths(3)
+                nextMonth.atDay(minOf(day, nextMonth.lengthOfMonth()))
             }
             else -> {
                 val day = if (template.dayOfMonth in 1..31) template.dayOfMonth else runOn.dayOfMonth
@@ -5149,7 +5349,7 @@ object LedgerPlugin : PluginModule {
                         if (current.lastGeneratedOn != runOn) {
                             val now = System.currentTimeMillis()
                             val note = buildString {
-                                append("周期记账·")
+                                append("定期账单·")
                                 append(current.name)
                                 if (current.note.isNotBlank()) {
                                     append(" · ")
@@ -5419,8 +5619,8 @@ object LedgerPlugin : PluginModule {
                 json.encodeToString(template.copy(enabled = enabled, updatedAt = System.currentTimeMillis())),
             )
             PluginActionResult.Refresh(
-                message = if (enabled) "已启用周期模板" else "已停用周期模板",
-                sourceIds = listOf(SOURCE_TEMPLATES),
+                message = if (enabled) "已恢复定期账单" else "已暂停定期账单",
+                sourceIds = listOf(SOURCE_TEMPLATES, SOURCE_RECURRING),
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("周期模板状态更新失败：${error.message ?: "未知错误"}")
@@ -5440,8 +5640,8 @@ object LedgerPlugin : PluginModule {
                 PluginActionResult.Navigate(PAGE_TEMPLATES)
             } else {
                 PluginActionResult.Refresh(
-                    message = "已删除周期模板「${existing.name}」",
-                    sourceIds = listOf(SOURCE_TEMPLATES),
+                    message = "已删除定期账单「${existing.name}」",
+                    sourceIds = listOf(SOURCE_TEMPLATES, SOURCE_RECURRING),
                 )
             }
         }.getOrElse { error ->

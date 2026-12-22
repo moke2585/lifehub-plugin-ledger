@@ -32,7 +32,8 @@
           "type": "input",
           "id": "months",
           "label": "连续月数（含本月）",
-          "placeholder": "例如 3"
+          "placeholder": "留空仅当月",
+          "help": "留空只保存当月；填写后从当前月开始连续应用，最多 36 个月。"
         },
         {
           "type": "button",
@@ -40,15 +41,6 @@
           "action": {
             "type": "host",
             "actionId": "com.lifehub.plugin.ledger.set_budget"
-          }
-        },
-        {
-          "type": "button",
-          "label": "保存并应用到连续月份",
-          "emphasis": "secondary",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.ledger.apply_budget_forward"
           }
         },
         {

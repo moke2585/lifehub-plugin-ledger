@@ -9,7 +9,8 @@
       "label": "分类名称",
       "required": true,
       "placeholder": "例如：宠物、健身、旅行",
-      "autofocus": true
+      "autofocus": true,
+      "help": "改名会同步更新该分类下的历史记录与分类预算。"
     },
     {
       "type": "emojiPicker",
@@ -57,10 +58,6 @@
         "🔁",
         "🤝"
       ]
-    },
-    {
-      "type": "text",
-      "text": "改名会同步更新该分类下的历史记录与分类预算。"
     },
     {
       "type": "button",
