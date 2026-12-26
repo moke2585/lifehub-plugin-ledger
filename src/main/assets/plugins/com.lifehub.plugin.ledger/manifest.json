@@ -1,7 +1,7 @@
 {
   "pluginId": "com.lifehub.plugin.ledger",
   "name": "记账",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "description": "记录收支与预算，支持统计图表、定期账单、借还款与 CSV 导出。",
   "publisher": "LifeHub",
   "icon": "ledger",
