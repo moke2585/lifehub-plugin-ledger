@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "stats",
   "title": "统计分析",
   "topBarActions": [
@@ -14,66 +14,74 @@
   ],
   "nodes": [
     {
-      "type": "chips",
-      "id": "period",
-      "label": "查看范围",
-      "options": [
+      "type": "pane",
+      "primaryWeight": 0.38,
+      "primary": [
         {
-          "label": "日",
-          "value": "day"
+          "type": "chips",
+          "id": "period",
+          "label": "查看范围",
+          "options": [
+            {
+              "label": "日",
+              "value": "day"
+            },
+            {
+              "label": "月",
+              "value": "month"
+            },
+            {
+              "label": "年",
+              "value": "year"
+            }
+          ],
+          "defaultValue": "month",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.period"
+          }
         },
         {
-          "label": "月",
-          "value": "month"
+          "type": "periodNav",
+          "sourceId": "ledger_entries",
+          "anchorId": "anchor",
+          "shiftAction": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.shift"
+          },
+          "resetLabel": "回到今天"
         },
         {
-          "label": "年",
-          "value": "year"
+          "type": "metrics",
+          "sourceId": "ledger_entries"
+        },
+        {
+          "type": "title",
+          "text": "月度洞察",
+          "level": 3
+        },
+        {
+          "type": "metrics",
+          "sourceId": "ledger_insights"
         }
       ],
-      "defaultValue": "month",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.period"
-      }
-    },
-    {
-      "type": "periodNav",
-      "sourceId": "ledger_entries",
-      "anchorId": "anchor",
-      "shiftAction": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.shift"
-      },
-      "resetLabel": "回到今天"
-    },
-    {
-      "type": "metrics",
-      "sourceId": "ledger_entries"
-    },
-    {
-      "type": "title",
-      "text": "月度洞察",
-      "level": 3
-    },
-    {
-      "type": "metrics",
-      "sourceId": "ledger_insights"
-    },
-    {
-      "type": "barChart",
-      "sourceId": "ledger_entries",
-      "title": "支出趋势",
-      "showStyleToggle": true,
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.drilldown"
-      }
-    },
-    {
-      "type": "donutChart",
-      "sourceId": "ledger_entries",
-      "title": "支出分类"
+      "secondary": [
+        {
+          "type": "barChart",
+          "sourceId": "ledger_entries",
+          "title": "支出趋势",
+          "showStyleToggle": true,
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.drilldown"
+          }
+        },
+        {
+          "type": "donutChart",
+          "sourceId": "ledger_entries",
+          "title": "支出分类"
+        }
+      ]
     }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "subscriptions",
   "title": "自动续费",
   "topBarActions": [
@@ -14,33 +14,42 @@
   ],
   "nodes": [
     {
-      "type": "metrics",
-      "sourceId": "ledger_subscriptions"
-    },
-    {
-      "type": "button",
-      "label": "新建续费订单",
-      "action": {
-        "type": "navigate",
-        "pageId": "subscription-edit"
-      }
-    },
-    {
-      "type": "title",
-      "text": "我的续费订单",
-      "level": 3,
-      "help": "到达扣款时间后自动记一笔支出并发提醒；错过的周期会在下次打开记账时自动补齐。"
-    },
-    {
-      "type": "recordList",
-      "sourceId": "ledger_subscriptions",
-      "emptyTitle": "还没有自动续费订单",
-      "emptyMessage": "点击“新建续费订单”，选择类型、金额与扣款时间。",
-      "emptyActionLabel": "新建续费订单",
-      "emptyAction": {
-        "type": "navigate",
-        "pageId": "subscription-edit"
-      }
+      "type": "pane",
+      "primaryWeight": 0.38,
+      "primary": [
+        {
+          "type": "metrics",
+          "sourceId": "ledger_subscriptions"
+        },
+        {
+          "type": "button",
+          "label": "新建续费订单",
+          "action": {
+            "type": "navigate",
+            "pageId": "subscription-edit"
+          }
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "我的续费订单",
+          "level": 3,
+          "help": "到达扣款时间后自动记一笔支出并发提醒；错过的周期会在下次打开记账时自动补齐。"
+        },
+        {
+          "type": "cardList",
+          "sourceId": "ledger_subscriptions",
+          "columns": 1,
+          "emptyTitle": "还没有自动续费订单",
+          "emptyMessage": "点击“新建续费订单”，选择类型、金额与扣款时间。",
+          "emptyActionLabel": "新建续费订单",
+          "emptyAction": {
+            "type": "navigate",
+            "pageId": "subscription-edit"
+          }
+        }
+      ]
     }
   ]
 }

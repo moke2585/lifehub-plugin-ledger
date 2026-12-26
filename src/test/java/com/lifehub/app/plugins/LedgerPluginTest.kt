@@ -1330,9 +1330,10 @@ class LedgerPluginTest {
 
         val savings = loadSavings()
         assertEquals("¥200.00", savings.metrics.first { it.label == "已存总额" }.value)
-        assertEquals("+¥800.00", savings.metrics.first { it.label == "可用余额" }.value)
+        assertEquals("1 个", savings.metrics.first { it.label == "进行中" }.value)
         val item = savings.items.first()
-        assertEquals("💻 换电脑", item.title)
+        assertEquals("换电脑", item.title)
+        assertEquals("💻", item.leadingText)
         assertEquals("+¥200.00", item.trailing)
         assertEquals(0.1667f, item.progress ?: 0f, 0.001f)
 
@@ -1522,7 +1523,7 @@ class LedgerPluginTest {
         )
         assertEquals("pot", budget.carryDestination)
         assertEquals(potId, budget.carryPotId)
-        assertTrue(loadSavings().items.first().subtitle.contains("默认接收罐"))
+        assertEquals("默认", loadSavings().items.first().badge)
     }
 
     @Test
@@ -1610,7 +1611,7 @@ class LedgerPluginTest {
         assertEquals(2, storage.count("savings_transfers"))
         assertEquals(1, storage.count("savings_pots"))
         val savings = loadSavings()
-        assertEquals(3, savings.items.size)
+        assertEquals(1, savings.items.size)
         assertEquals("+¥180.00", savings.items.first().trailing)
         assertEquals("¥120.00", loadSummary().metrics.first { it.label == "本月支出" }.value)
 

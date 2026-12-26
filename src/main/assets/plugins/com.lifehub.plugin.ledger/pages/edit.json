@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "edit",
   "title": "记账记录",
   "nodes": [
@@ -13,7 +13,11 @@
           "label": "金额",
           "kind": "money",
           "placeholder": "0.00",
-          "autofocus": true
+          "autofocus": true,
+          "validation": {
+            "min": 0.01,
+            "message": "金额必须大于 0"
+          }
         },
         {
           "type": "row",
@@ -61,7 +65,7 @@
             "pageId": "category-manage"
           },
           "emptyTitle": "暂无分类",
-          "emptyMessage": "点击“自定义”新建分类。"
+          "emptyMessage": "点击“自定义”新建类型。"
         }
       ]
     },
@@ -72,92 +76,133 @@
       "placeholder": "可选"
     },
     {
-      "type": "section",
-      "title": "关联账单（借钱 / 垫付）",
+      "type": "when",
+      "condition": {
+        "type": "in",
+        "inputId": "category",
+        "values": [
+          "借钱",
+          "垫付"
+        ]
+      },
+      "children": [
+        {
+          "type": "section",
+          "title": "关联账单",
+          "children": [
+            {
+              "type": "chips",
+              "id": "loanKind",
+              "label": "类型",
+              "options": [
+                {
+                  "label": "我借出",
+                  "value": "lend"
+                },
+                {
+                  "label": "我借入",
+                  "value": "borrow"
+                },
+                {
+                  "label": "我垫付",
+                  "value": "advance"
+                }
+              ]
+            },
+            {
+              "type": "input",
+              "id": "counterparty",
+              "label": "对方",
+              "placeholder": "例如：张三 / 公司"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "switch",
+      "id": "recurring",
+      "label": "设为定期账单",
+      "defaultValue": false,
+      "help": "开启后按本页金额、方向、分类与备注和记账周期自动记一笔，上面的日期作为下次记账日；关闭时按普通收支记录保存。"
+    },
+    {
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "recurring",
+        "value": "true"
+      },
       "children": [
         {
           "type": "chips",
-          "id": "loanKind",
-          "label": "类型",
+          "id": "cycle",
+          "label": "记账周期",
+          "defaultValue": "monthly",
           "options": [
             {
-              "label": "我借出",
-              "value": "lend"
+              "label": "每周",
+              "value": "weekly"
             },
             {
-              "label": "我借入",
-              "value": "borrow"
+              "label": "每月",
+              "value": "monthly"
             },
             {
-              "label": "我垫付",
-              "value": "advance"
+              "label": "每季度",
+              "value": "quarterly"
+            },
+            {
+              "label": "每年",
+              "value": "yearly"
             }
           ]
-        },
-        {
-          "type": "input",
-          "id": "counterparty",
-          "label": "对方",
-          "placeholder": "例如：张三 / 公司"
         }
       ]
     },
     {
-      "type": "chips",
-      "id": "recurring",
-      "label": "设为定期账单",
-      "defaultValue": "false",
-      "help": "开启后按本页金额、方向、分类与备注和记账周期自动记一笔，上面的日期作为下次记账日；关闭时按普通收支记录保存。",
-      "options": [
-        {
-          "label": "关闭",
-          "value": "false"
-        },
-        {
-          "label": "开启",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "chips",
-      "id": "cycle",
-      "label": "记账周期",
-      "defaultValue": "monthly",
-      "options": [
-        {
-          "label": "每周",
-          "value": "weekly"
-        },
-        {
-          "label": "每月",
-          "value": "monthly"
-        },
-        {
-          "label": "每季度",
-          "value": "quarterly"
-        },
-        {
-          "label": "每年",
-          "value": "yearly"
-        }
-      ]
-    },
-    {
-      "type": "row",
+      "type": "when",
+      "condition": {
+        "type": "notEquals",
+        "inputId": "recurring",
+        "value": "true"
+      },
       "children": [
         {
-          "type": "button",
-          "label": "保存并再记一笔",
-          "emphasis": "secondary",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.ledger.save",
-            "params": {
-              "mode": "continue"
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "保存并再记一笔",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.save",
+                "params": {
+                  "mode": "continue"
+                }
+              }
+            },
+            {
+              "type": "button",
+              "label": "保存",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.ledger.save"
+              }
             }
-          }
-        },
+          ]
+        }
+      ]
+    },
+    {
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "recurring",
+        "value": "true"
+      },
+      "children": [
         {
           "type": "button",
           "label": "保存",

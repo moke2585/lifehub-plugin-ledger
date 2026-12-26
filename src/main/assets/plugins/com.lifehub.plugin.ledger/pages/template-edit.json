@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "template-edit",
   "title": "周期记账模板",
   "nodes": [
@@ -13,7 +13,11 @@
           "label": "模板名称",
           "required": true,
           "placeholder": "例如：工资 / 房租",
-          "autofocus": true
+          "autofocus": true,
+          "validation": {
+            "maxLength": 40,
+            "message": "模板名称最多 40 个字"
+          }
         },
         {
           "type": "input",
@@ -21,7 +25,11 @@
           "label": "金额",
           "kind": "money",
           "required": true,
-          "placeholder": "0.00"
+          "placeholder": "0.00",
+          "validation": {
+            "min": 0.01,
+            "message": "金额必须大于 0"
+          }
         }
       ]
     },

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "templates",
   "title": "周期记账",
   "topBarActions": [
@@ -14,33 +14,42 @@
   ],
   "nodes": [
     {
-      "type": "metrics",
-      "sourceId": "ledger_templates"
-    },
-    {
-      "type": "button",
-      "label": "新建模板",
-      "action": {
-        "type": "navigate",
-        "pageId": "template-edit"
-      }
-    },
-    {
-      "type": "title",
-      "text": "我的周期模板",
-      "level": 3,
-      "help": "工资、房租等固定收支可建模板：到期自动记一笔并推进到下一个周期，错过的周期会在下次打开记账或定时任务触发时补齐。"
-    },
-    {
-      "type": "recordList",
-      "sourceId": "ledger_templates",
-      "emptyTitle": "还没有周期记账模板",
-      "emptyMessage": "新建一个模板，到期自动记一笔收入或支出。",
-      "emptyActionLabel": "新建模板",
-      "emptyAction": {
-        "type": "navigate",
-        "pageId": "template-edit"
-      }
+      "type": "pane",
+      "primaryWeight": 0.38,
+      "primary": [
+        {
+          "type": "metrics",
+          "sourceId": "ledger_templates"
+        },
+        {
+          "type": "button",
+          "label": "新建模板",
+          "action": {
+            "type": "navigate",
+            "pageId": "template-edit"
+          }
+        }
+      ],
+      "secondary": [
+        {
+          "type": "title",
+          "text": "我的周期模板",
+          "level": 3,
+          "help": "工资、房租等固定收支可建模板：到期自动记一笔并推进到下一个周期，错过的周期会在下次打开记账或定时任务触发时补齐。"
+        },
+        {
+          "type": "cardList",
+          "sourceId": "ledger_templates",
+          "columns": 1,
+          "emptyTitle": "还没有周期记账模板",
+          "emptyMessage": "新建一个模板，到期自动记一笔收入或支出。",
+          "emptyActionLabel": "新建模板",
+          "emptyAction": {
+            "type": "navigate",
+            "pageId": "template-edit"
+          }
+        }
+      ]
     }
   ]
 }

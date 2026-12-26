@@ -35,122 +35,102 @@
     {
       "id": "list",
       "title": "记账",
-      "file": "pages/list.json",
-      "fileV2": "pages-v2/list.json"
+      "file": "pages/list.json"
     },
     {
       "id": "edit",
       "title": "记账记录",
-      "file": "pages/edit.json",
-      "fileV2": "pages-v2/edit.json"
+      "file": "pages/edit.json"
     },
     {
       "id": "stats",
       "title": "统计分析",
-      "file": "pages/stats.json",
-      "fileV2": "pages-v2/stats.json"
+      "file": "pages/stats.json"
     },
     {
       "id": "budget",
       "title": "月度预算",
-      "file": "pages/budget.json",
-      "fileV2": "pages-v2/budget.json"
+      "file": "pages/budget.json"
     },
     {
       "id": "budget-category",
       "title": "分类预算",
-      "file": "pages/budget-category.json",
-      "fileV2": "pages-v2/budget-category.json"
+      "file": "pages/budget-category.json"
     },
     {
       "id": "search",
       "title": "搜索账目",
-      "file": "pages/search.json",
-      "fileV2": "pages-v2/search.json"
+      "file": "pages/search.json"
     },
     {
       "id": "category-pick",
       "title": "选择分类",
-      "file": "pages/category-pick.json",
-      "fileV2": "pages-v2/category-pick.json"
+      "file": "pages/category-pick.json"
     },
     {
       "id": "category-new",
       "title": "新建类型",
-      "file": "pages/category-new.json",
-      "fileV2": "pages-v2/category-new.json"
+      "file": "pages/category-new.json"
     },
     {
       "id": "category-manage",
       "title": "分类管理",
-      "file": "pages/category-manage.json",
-      "fileV2": "pages-v2/category-manage.json"
+      "file": "pages/category-manage.json"
     },
     {
       "id": "category-edit",
       "title": "编辑分类",
-      "file": "pages/category-edit.json",
-      "fileV2": "pages-v2/category-edit.json"
+      "file": "pages/category-edit.json"
     },
     {
       "id": "loans",
       "title": "特殊账单",
-      "file": "pages/loans.json",
-      "fileV2": "pages-v2/loans.json"
+      "file": "pages/loans.json"
     },
     {
       "id": "loan-match",
       "title": "选择关联账单",
-      "file": "pages/loan-match.json",
-      "fileV2": "pages-v2/loan-match.json"
+      "file": "pages/loan-match.json"
     },
     {
       "id": "subscriptions",
       "title": "自动续费",
-      "file": "pages/subscriptions.json",
-      "fileV2": "pages-v2/subscriptions.json"
+      "file": "pages/subscriptions.json"
     },
     {
       "id": "subscription-edit",
       "title": "续费订单",
-      "file": "pages/subscription-edit.json",
-      "fileV2": "pages-v2/subscription-edit.json"
+      "file": "pages/subscription-edit.json"
     },
     {
       "id": "savings",
       "title": "存钱罐",
-      "file": "pages/savings.json",
-      "fileV2": "pages-v2/savings.json"
+      "file": "pages/savings.json"
     },
     {
       "id": "savings-detail",
       "title": "存钱罐详情",
-      "file": "pages/savings-detail.json",
-      "fileV2": "pages-v2/savings-detail.json"
+      "file": "pages/savings-detail.json"
     },
     {
       "id": "savings-edit",
       "title": "存钱罐",
-      "file": "pages/savings-edit.json",
-      "fileV2": "pages-v2/savings-edit.json"
+      "file": "pages/savings-edit.json"
     },
     {
       "id": "templates",
       "title": "周期记账",
-      "file": "pages/templates.json",
-      "fileV2": "pages-v2/templates.json"
+      "file": "pages/templates.json"
     },
     {
       "id": "template-edit",
       "title": "周期记账模板",
-      "file": "pages/template-edit.json",
-      "fileV2": "pages-v2/template-edit.json"
+      "file": "pages/template-edit.json"
     },
     {
       "id": "settings",
       "title": "设置",
-      "file": "pages/settings.json",
-      "fileV2": "pages-v2/settings.json"
+      "file": "pages/settings.json"
     }
   ],
   "dataSchemaVersion": 2,

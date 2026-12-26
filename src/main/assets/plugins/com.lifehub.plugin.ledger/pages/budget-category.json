@@ -1,37 +1,63 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "budget-category",
   "title": "分类预算",
   "nodes": [
     {
-      "type": "input",
-      "id": "category",
-      "label": "分类",
-      "placeholder": "例如 餐饮"
+      "type": "section",
+      "title": "选择分类",
+      "children": [
+        {
+          "type": "iconGrid",
+          "sourceId": "ledger_categories_grid",
+          "columns": 5,
+          "selectedInputId": "category",
+          "maxItems": 19,
+          "collapsedRows": 3,
+          "emptyTitle": "暂无分类",
+          "emptyMessage": "请先在记一笔中创建分类。"
+        }
+      ]
     },
     {
       "type": "input",
       "id": "amount",
-      "label": "每月预算",
+      "label": "每月上限",
       "kind": "money",
-      "placeholder": "例如 500"
-    },
-    {
-      "type": "button",
-      "label": "保存分类预算",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.set_category_budget"
+      "placeholder": "例如 500",
+      "autofocus": true,
+      "validation": {
+        "min": 0,
+        "message": "预算不能为负数"
       }
     },
     {
-      "type": "button",
-      "label": "移除该分类预算",
-      "emphasis": "secondary",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.clear_category_budget"
-      }
+      "type": "row",
+      "children": [
+        {
+          "type": "button",
+          "label": "保存分类预算",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.set_category_budget"
+          }
+        },
+        {
+          "type": "button",
+          "label": "移除",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.clear_category_budget",
+            "confirm": {
+              "title": "移除分类预算",
+              "message": "移除该分类的月度预算上限？",
+              "confirmLabel": "移除",
+              "cancelLabel": "取消"
+            }
+          }
+        }
+      ]
     }
   ]
 }

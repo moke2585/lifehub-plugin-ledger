@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "subscription-edit",
   "title": "续费订单",
   "nodes": [
@@ -13,7 +13,11 @@
           "label": "订单名称",
           "required": true,
           "placeholder": "例如：视频会员",
-          "autofocus": true
+          "autofocus": true,
+          "validation": {
+            "maxLength": 40,
+            "message": "订单名称最多 40 个字"
+          }
         },
         {
           "type": "input",
@@ -21,7 +25,11 @@
           "label": "扣款金额",
           "kind": "money",
           "required": true,
-          "placeholder": "0.00"
+          "placeholder": "0.00",
+          "validation": {
+            "min": 0.01,
+            "message": "金额必须大于 0"
+          }
         }
       ]
     },

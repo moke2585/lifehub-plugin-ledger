@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "list",
   "title": "日常账本",
   "topBarActions": [
@@ -17,6 +17,14 @@
       "action": {
         "type": "navigate",
         "pageId": "stats"
+      }
+    },
+    {
+      "icon": "savings",
+      "contentDescription": "存钱罐",
+      "action": {
+        "type": "navigate",
+        "pageId": "savings"
       }
     },
     {
@@ -46,77 +54,85 @@
   ],
   "nodes": [
     {
-      "type": "chips",
-      "id": "period",
-      "label": "查看范围",
-      "options": [
+      "type": "pane",
+      "primaryWeight": 0.38,
+      "primary": [
         {
-          "label": "日",
-          "value": "day"
+          "type": "chips",
+          "id": "period",
+          "label": "查看范围",
+          "options": [
+            {
+              "label": "日",
+              "value": "day"
+            },
+            {
+              "label": "月",
+              "value": "month"
+            },
+            {
+              "label": "年",
+              "value": "year"
+            }
+          ],
+          "defaultValue": "month",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.period"
+          }
         },
         {
-          "label": "月",
-          "value": "month"
+          "type": "periodNav",
+          "sourceId": "ledger_entries",
+          "anchorId": "anchor",
+          "shiftAction": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.shift"
+          },
+          "resetLabel": "回到今天"
         },
         {
-          "label": "年",
-          "value": "year"
+          "type": "metrics",
+          "sourceId": "ledger_entries"
+        },
+        {
+          "type": "chips",
+          "id": "direction",
+          "label": "收支方向",
+          "options": [
+            {
+              "label": "全部",
+              "value": "all"
+            },
+            {
+              "label": "支出",
+              "value": "expense"
+            },
+            {
+              "label": "收入",
+              "value": "income"
+            }
+          ],
+          "defaultValue": "all",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.ledger.filter"
+          }
         }
       ],
-      "defaultValue": "month",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.period"
-      }
-    },
-    {
-      "type": "periodNav",
-      "sourceId": "ledger_entries",
-      "anchorId": "anchor",
-      "shiftAction": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.shift"
-      },
-      "resetLabel": "回到今天"
-    },
-    {
-      "type": "metrics",
-      "sourceId": "ledger_entries"
-    },
-    {
-      "type": "chips",
-      "id": "direction",
-      "label": "收支方向",
-      "options": [
+      "secondary": [
         {
-          "label": "全部",
-          "value": "all"
-        },
-        {
-          "label": "支出",
-          "value": "expense"
-        },
-        {
-          "label": "收入",
-          "value": "income"
+          "type": "recordList",
+          "sourceId": "ledger_entries",
+          "emptyTitle": "暂无记账记录",
+          "emptyMessage": "点击右下角按钮记一笔支出或收入。",
+          "emptyActionLabel": "记一笔",
+          "emptyAction": {
+            "type": "navigate",
+            "pageId": "edit"
+          }
         }
-      ],
-      "defaultValue": "all",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.ledger.filter"
-      }
-    },
-    {
-      "type": "recordList",
-      "sourceId": "ledger_entries",
-      "emptyTitle": "暂无记账记录",
-      "emptyMessage": "点击右上角 + 记一笔支出或收入。",
-      "emptyActionLabel": "记一笔",
-      "emptyAction": {
-        "type": "navigate",
-        "pageId": "edit"
-      }
+      ]
     }
   ]
 }

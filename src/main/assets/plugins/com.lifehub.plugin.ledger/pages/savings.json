@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "savings",
   "title": "存钱罐",
   "topBarActions": [
@@ -14,28 +14,73 @@
   ],
   "nodes": [
     {
-      "type": "metrics",
-      "sourceId": "ledger_savings"
+      "type": "tabs",
+      "id": "savingsTab",
+      "defaultValue": "pots",
+      "options": [
+        {
+          "label": "我的存钱罐",
+          "value": "pots"
+        },
+        {
+          "label": "自动存钱",
+          "value": "auto"
+        }
+      ]
     },
     {
-      "type": "button",
-      "label": "新建存钱罐",
-      "action": {
-        "type": "navigate",
-        "pageId": "savings-edit"
-      }
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "savingsTab",
+        "value": "pots"
+      },
+      "children": [
+        {
+          "type": "metrics",
+          "sourceId": "ledger_savings"
+        },
+        {
+          "type": "title",
+          "text": "存钱罐列表",
+          "level": 3,
+          "help": "存钱罐是内部资金划转：存入和取出不计入日常收入、支出与统计图。"
+        },
+        {
+          "type": "cardList",
+          "sourceId": "ledger_savings",
+          "columns": 2,
+          "emptyTitle": "还没有存钱罐",
+          "emptyMessage": "新建一个存钱罐，把预算结余或闲置资金存起来。",
+          "emptyActionLabel": "新建存钱罐",
+          "emptyAction": {
+            "type": "navigate",
+            "pageId": "savings-edit"
+          }
+        }
+      ]
     },
     {
-      "type": "title",
-      "text": "我的存钱罐",
-      "level": 3,
-      "help": "存钱罐是内部资金划转：存入和取出不计入收入、支出、分类统计与趋势图。"
-    },
-    {
-      "type": "recordList",
-      "sourceId": "ledger_savings",
-      "emptyTitle": "还没有存钱罐",
-      "emptyMessage": "新建一个存钱罐，把预算结余或闲置资金存起来。"
+      "type": "when",
+      "condition": {
+        "type": "equals",
+        "inputId": "savingsTab",
+        "value": "auto"
+      },
+      "children": [
+        {
+          "type": "title",
+          "text": "自动存钱规则",
+          "level": 3,
+          "help": "开启后按规则自动划入默认接收罐，均属内部划转，不计入日常收支。"
+        },
+        {
+          "type": "recordList",
+          "sourceId": "ledger_savings_automation",
+          "emptyTitle": "暂无可用规则",
+          "emptyMessage": "请先新建一个存钱罐并设为默认接收罐。"
+        }
+      ]
     }
   ]
 }
