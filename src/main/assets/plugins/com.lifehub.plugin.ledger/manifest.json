@@ -10,7 +10,7 @@
     "headerBgLight": "art/header_bg_light.webp",
     "headerBgDark": "art/header_bg_dark.webp"
   },
-  "minHostVersion": 16,
+  "minHostVersion": 17,
   "pluginSdkVersion": 1,
   "capabilities": [
     {
