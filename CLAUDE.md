@@ -8,8 +8,8 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.ledger`
 - Provider authority：`com.lifehub.plugin.ledger.provider`
-- 版本 1.11.1（versionCode 11），数据 schema 2
-- 页面 17，AI 工具 3
+- 版本 1.12.1（versionCode 13），数据 schema 2（`minHostVersion=17`）
+- 页面 20（纯 v2 单轨 `pages/*.json`），AI 工具 3
 - 能力：`ui.action`、`storage.private`、`notification.send`、`notification.schedule`
 - APK 协议 v1（内联，不使用分片）
 
@@ -20,7 +20,7 @@ LifeHub 第一方记账插件，以独立 headless APK 分发。宿主渲染页�
 | `build.gradle.kts` | `:plugins:ledger` 共享库 |
 | `src/main/java/com/lifehub/app/plugins/LedgerPlugin.kt` | 模块入口、action/data handler、页面数据构建 |
 | `src/main/assets/plugins/com.lifehub.plugin.ledger/manifest.json` | manifest、页面列表、快捷创建、小组件、搜索 |
-| `src/main/assets/plugins/com.lifehub.plugin.ledger/pages/*.json` | 10 个声明式页面 |
+| `src/main/assets/plugins/com.lifehub.plugin.ledger/pages/*.json` | 20 个声明式页面（纯 v2 单轨） |
 | `src/test/java/com/lifehub/app/plugins/LedgerPluginTest.kt` | 35 项单元测试 |
 | `apk/build.gradle.kts` | `:plugins:ledger-apk` application |
 | `apk/src/main/java/com/lifehub/plugin/ledger/apk/LedgerApkProvider.kt` | provider 方法分发 |
