@@ -45,14 +45,14 @@
         {
           "type": "input",
           "id": "target",
-          "label": "目标金额（可选）",
+          "label": "目标金额",
           "kind": "money",
-          "placeholder": "例如 12000"
+          "placeholder": "可选，如 12000"
         },
         {
           "type": "datePicker",
           "id": "deadline",
-          "placeholder": "目标日期（可选）",
+          "placeholder": "目标日期",
           "defaultToday": false
         }
       ]
