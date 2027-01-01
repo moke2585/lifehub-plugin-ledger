@@ -1188,6 +1188,206 @@ class LedgerPluginTest {
     }
 
     @Test
+    fun bothCarryModeChainsAcrossMultipleMonthsAndUpdatesAfterClosedMonthEdits() {
+        val original = LedgerPlugin.todayProvider
+        LedgerPlugin.todayProvider = { LocalDate.of(2027, 1, 1) }
+        try {
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1", "anchor" to "2026-11-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1500", "anchor" to "2026-12-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1500", "anchor" to "2027-01-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1500", "anchor" to "2027-02-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET_CARRY,
+                mapOf("mode" to "both"),
+            )
+            // 11 月支出 312.67，结余 -311.67
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-11-30") + mapOf("amount" to "312.67"),
+            )
+            // 12 月先记一笔 1376.73，含 11 月结转 -311.67 后结余为 1500 - 311.67 - 1376.73 = -188.40
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-12-20") + mapOf("amount" to "1376.73"),
+            )
+
+            // 历史月份（12 月）也要体现 11 月结转后的剩余预算，而不是归零。
+            assertEquals(
+                "-¥311.67",
+                loadItems(mapOf("anchor" to "2026-11-15")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            assertEquals(
+                "-¥188.40",
+                loadItems(mapOf("anchor" to "2026-12-15")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            val decBudgetBefore = loadBudget(mapOf("anchor" to "2026-12-15"))
+            assertEquals("-¥188.40", decBudgetBefore.metrics[0].value)
+            assertTrue(
+                decBudgetBefore.items.first { it.id == "budget-carry" }.subtitle.contains("-¥311.67"),
+            )
+
+            // 未手动月结时，1 月也要连续承接 11 -> 12 的累计差额：1500 - 188.40 = 1311.60
+            assertEquals(
+                "+¥1311.60",
+                loadItems(mapOf("anchor" to "2027-01-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            val janBeforeClose = loadBudget(mapOf("anchor" to "2027-01-01"))
+            assertEquals("+¥1311.60", janBeforeClose.metrics[0].value)
+            assertTrue(
+                janBeforeClose.items.first { it.id == "budget-close" }.subtitle.contains("含结转 -¥311.67"),
+            )
+            // 未来月份（2 月）不提前结转尚未结束的 1 月预算。
+            assertEquals(
+                "+¥1500.00",
+                loadItems(mapOf("anchor" to "2027-02-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+
+            // 对 12 月点击“完成结算”（写入 savings_months: carry_next）。
+            val closed = handle(
+                LedgerPlugin.ACTION_CLOSE_MONTH,
+                mapOf("month" to "2026-12", "mode" to "auto"),
+            )
+            assertTrue(closed is PluginActionResult.Refresh)
+            assertEquals(
+                "+¥1311.60",
+                loadItems(mapOf("anchor" to "2027-01-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+
+            // 结算后继续往 12 月补记 152.17（12 月总支出变为 1528.90）：
+            // 12 月剩余变为 1500 - 311.67 - 1528.90 = -340.57，1 月剩余同步变为 1500 - 340.57 = +1159.43。
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-12-31") + mapOf("amount" to "152.17"),
+            )
+            assertEquals(
+                "-¥340.57",
+                loadItems(mapOf("anchor" to "2026-12-15")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            assertEquals(
+                "+¥1159.43",
+                loadItems(mapOf("anchor" to "2027-01-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            assertEquals(
+                "+¥1159.43",
+                loadBudget(mapOf("anchor" to "2027-01-01")).metrics[0].value,
+            )
+
+            // 再往 11 月补记 10.00，12 月与 1 月都会同步向下联动 10.00。
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-11-29") + mapOf("amount" to "10"),
+            )
+            assertEquals(
+                "-¥350.57",
+                loadItems(mapOf("anchor" to "2026-12-15")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            assertEquals(
+                "+¥1149.43",
+                loadItems(mapOf("anchor" to "2027-01-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+        } finally {
+            LedgerPlugin.todayProvider = original
+        }
+    }
+
+    @Test
+    fun carryNextRecalculatesLiveWithoutNegativeOverflowWhenCarryModeOff() {
+        val previous = YearMonth.now().minusMonths(1)
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "500", "anchor" to previous.atDay(1).toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SET_BUDGET,
+            mapOf("amount" to "400", "anchor" to LocalDate.now().toString()),
+        )
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams(previous.atDay(5).toString()) + mapOf("amount" to "200"),
+        )
+        handle(
+            LedgerPlugin.ACTION_CLOSE_MONTH,
+            mapOf("month" to previous.toString(), "mode" to "carry_next"),
+        )
+        assertEquals("+¥700.00", loadBudget(currentMonthParams()).metrics[0].value)
+
+        // 结转后给上月补记 100，本月剩余实时减少 100。
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams(previous.atDay(10).toString()) + mapOf("amount" to "100"),
+        )
+        assertEquals("+¥600.00", loadBudget(currentMonthParams()).metrics[0].value)
+
+        // 再补记 300 导致上月超支，但未开启双向结转，不会倒扣本月基础预算。
+        handle(
+            LedgerPlugin.ACTION_SAVE,
+            entryParams(previous.atDay(15).toString()) + mapOf("amount" to "300"),
+        )
+        assertEquals("+¥400.00", loadBudget(currentMonthParams()).metrics[0].value)
+    }
+
+    @Test
+    fun resetSettlementBreaksMultiMonthCarryChain() {
+        val original = LedgerPlugin.todayProvider
+        LedgerPlugin.todayProvider = { LocalDate.of(2027, 1, 1) }
+        try {
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "100", "anchor" to "2026-11-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1000", "anchor" to "2026-12-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET,
+                mapOf("amount" to "1000", "anchor" to "2027-01-01"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SET_BUDGET_CARRY,
+                mapOf("mode" to "both"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-11-10") + mapOf("amount" to "400"),
+            )
+            handle(
+                LedgerPlugin.ACTION_SAVE,
+                entryParams("2026-12-10") + mapOf("amount" to "900"),
+            )
+            // 清零 11 月后，11 月超支不再传给 12 月与 1 月。
+            assertTrue(
+                handle(
+                    LedgerPlugin.ACTION_CLOSE_MONTH,
+                    mapOf("month" to "2026-11", "mode" to "reset"),
+                ) is PluginActionResult.Refresh,
+            )
+            assertEquals(
+                "+¥100.00",
+                loadItems(mapOf("anchor" to "2026-12-10")).metrics.first { it.label == "预算剩余" }.value,
+            )
+            assertEquals(
+                "+¥1100.00",
+                loadItems(mapOf("anchor" to "2027-01-01")).metrics.first { it.label == "预算剩余" }.value,
+            )
+        } finally {
+            LedgerPlugin.todayProvider = original
+        }
+    }
+
+    @Test
     fun saveBudgetWithoutMonthsAppliesOnlyToCurrentMonth() {
         val start = LocalDate.now().withDayOfMonth(1)
         val result = handle(

@@ -314,6 +314,7 @@ object LedgerPlugin : PluginModule {
     private const val AI_RECEIPT_COLLECTION = "ai_receipts"
     private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
     private const val MAX_BUDGET_MONTHS = 36
+    private const val MAX_CARRY_CHAIN_MONTHS = 120
     private const val MAX_SUBSCRIPTIONS = 50
     private const val MAX_SUBSCRIPTION_NAME_LENGTH = 40
     private const val MAX_SUBSCRIPTION_NOTE_LENGTH = 200
@@ -1620,13 +1621,18 @@ object LedgerPlugin : PluginModule {
                         CARRY_BOTH ->
                             "上月差额 ${formatSignedMinor(carryMinor)} · 结余与超支都结转 · 点击切换"
 
-                        else -> "各月预算独立 · 点击切换"
+                        else -> if (carryMinor != 0L) {
+                            "上月已结转 ${formatSignedMinor(carryMinor)} · 各月默认独立 · 点击切换"
+                        } else {
+                            "各月预算独立 · 点击切换"
+                        }
                     },
                     trailing = when (carryMode) {
                         CARRY_POSITIVE -> "仅结余"
                         CARRY_BOTH -> "双向"
                         else -> "已关闭"
                     },
+                    subtitleMaxLines = 2,
                     leadingText = "🔄",
                     groupTitle = "预算设置",
                     badge = when (carryMode) {
@@ -2301,6 +2307,8 @@ object LedgerPlugin : PluginModule {
             id = loan.id,
             title = title,
             subtitle = subtitle,
+            titleMaxLines = 2,
+            subtitleMaxLines = 3,
             trailing = if (outstanding) {
                 pendingLabel(kind) + " " + formatMinor(summary.remainingMinor)
             } else {
@@ -2354,6 +2362,7 @@ object LedgerPlugin : PluginModule {
         title = entry.category,
         subtitle = entry.occurredOn + " · " +
             (entry.note.ifBlank { "未关联账单" }),
+        subtitleMaxLines = 2,
         trailing = formatAmount(entry),
         leadingText = emojiByCategory[entry.category] ?: settlementEmoji(entry.loanKind),
         groupTitle = if (entry.category == REIMBURSE_CATEGORY) {
@@ -2978,6 +2987,8 @@ object LedgerPlugin : PluginModule {
                     id = order.id,
                     title = order.name,
                     subtitle = subtitle,
+                    titleMaxLines = 2,
+                    subtitleMaxLines = 2,
                     trailing = formatMinor(order.amountMinor),
                     leadingText = emoji,
                     groupTitle = if (order.enabled) "生效中" else "已暂停",
@@ -3050,6 +3061,8 @@ object LedgerPlugin : PluginModule {
                     id = template.id,
                     title = template.name,
                     subtitle = subtitle,
+                    titleMaxLines = 2,
+                    subtitleMaxLines = 2,
                     trailing = formatMinor(template.amountMinor),
                     leadingText = if (isIncome) "💰" else emoji,
                     groupTitle = if (template.enabled) "生效中" else "已暂停",
@@ -3438,8 +3451,27 @@ object LedgerPlugin : PluginModule {
         else -> CARRY_OFF
     }
 
+    private data class CarryChainStep(
+        val month: YearMonth,
+        val budgetMinor: Long,
+        val allowNegative: Boolean,
+    )
+
+    private fun expenseByMonth(entries: List<LedgerEntry>): Map<YearMonth, Long> {
+        val totals = HashMap<YearMonth, Long>()
+        entries.forEach { entry ->
+            if (entry.direction != "expense") return@forEach
+            val date = runCatching { LocalDate.parse(entry.occurredOn) }.getOrNull()
+                ?: return@forEach
+            val ym = YearMonth.from(date)
+            totals[ym] = (totals[ym] ?: 0L) + entry.amountMinor
+        }
+        return totals
+    }
+
     /**
-     * 上月结转金额：仅结余模式不为负，双向模式允许超支倒扣；仅在查看当前月时生效。
+     * 上月结转金额：仅结余模式不为负，双向模式允许超支倒扣；
+     * 查看当月及历史月份时沿连续预算月份逐月传递，查看未来月份时不提前结转尚未结束的月份。
      */
     private fun budgetCarryMinor(
         entries: List<LedgerEntry>,
@@ -3447,44 +3479,68 @@ object LedgerPlugin : PluginModule {
         anchor: LocalDate,
         months: List<SavingsMonth> = emptyList(),
     ): Long {
-        if (YearMonth.from(anchor) != YearMonth.from(today())) return 0L
-        val previousMonth = YearMonth.from(anchor).minusMonths(1)
-        // 已关闭月份以月结记录为准，不再受当前 carryMode 影响。
-        months.firstOrNull { it.month == previousMonth.toString() }?.let { close ->
-            return if (close.mode == SAVINGS_MODE_CARRY_NEXT) close.amountMinor else 0L
-        }
-        val mode = effectiveCarryMode(budget)
-        if (mode == CARRY_OFF) return 0L
-        val previousBudget = budgetForMonth(budget, previousMonth)
-        if (previousBudget <= 0L) return 0L
-        val previousExpense = sumExpenseMinor(
-            entriesInPeriod(entries, "month", previousMonth.atDay(1)),
-        )
-        val difference = previousBudget - previousExpense
-        return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
+        val targetMonth = YearMonth.from(anchor)
+        if (targetMonth > YearMonth.from(today())) return 0L
+        return closingCarryInMinor(entries, budget, targetMonth, months)
     }
 
-    /** 某月可用的 carryIn：已结算月份以 savings_months 为准，未结算月份按当前规则动态计算。 */
+    /**
+     * 某月可用的结转金额（carryIn）：
+     * - 沿连续有预算的先前月份逐月传递结余/超支；
+     * - 已按 to_pot / reset 结算的月份在此截断（不再向后结转）；
+     * - 已按 carry_next 结算的月份按最新账单与预算实时重算，补记或删改历史账单后下月预算同步更新。
+     */
     private fun closingCarryInMinor(
         entries: List<LedgerEntry>,
         budget: LedgerBudget,
         month: YearMonth,
         months: List<SavingsMonth>,
     ): Long {
-        val previousMonth = month.minusMonths(1)
-        // 已关闭月份以月结记录为准，不再受当前 carryMode 影响。
-        months.firstOrNull { it.month == previousMonth.toString() }?.let { close ->
-            return if (close.mode == SAVINGS_MODE_CARRY_NEXT) close.amountMinor else 0L
-        }
         val mode = effectiveCarryMode(budget)
-        if (mode == CARRY_OFF) return 0L
-        val previousBudget = budgetForMonth(budget, previousMonth)
-        if (previousBudget <= 0L) return 0L
-        val previousExpense = sumExpenseMinor(
-            entriesInPeriod(entries, "month", previousMonth.atDay(1)),
-        )
-        val difference = previousBudget - previousExpense
-        return if (mode == CARRY_BOTH) difference else difference.coerceAtLeast(0L)
+        val monthsByKey = months.associateBy { it.month }
+        val monthlyExpenses = expenseByMonth(entries)
+        val immediatePrevious = month.minusMonths(1)
+        val chain = mutableListOf<CarryChainStep>()
+        var cursor = immediatePrevious
+        while (chain.size < MAX_CARRY_CHAIN_MONTHS) {
+            val key = cursor.toString()
+            val close = monthsByKey[key]
+            if (close != null) {
+                if (close.mode != SAVINGS_MODE_CARRY_NEXT) break
+                val cursorBudget = budgetForMonth(budget, cursor)
+                if (cursorBudget <= 0L) break
+                chain += CarryChainStep(
+                    month = cursor,
+                    budgetMinor = cursorBudget,
+                    allowNegative = mode == CARRY_BOTH || close.amountMinor < 0L,
+                )
+            } else {
+                if (mode == CARRY_OFF) break
+                // 兼容旧版全局默认预算 amountMinor：未显式写入 monthlyBudgets 的历史月份仅回看上一个月，避免无限向前累加空月份。
+                if (!budget.monthlyBudgets.containsKey(key) &&
+                    budget.amountMinor > 0L &&
+                    cursor != immediatePrevious
+                ) {
+                    break
+                }
+                val cursorBudget = budgetForMonth(budget, cursor)
+                if (cursorBudget <= 0L) break
+                chain += CarryChainStep(
+                    month = cursor,
+                    budgetMinor = cursorBudget,
+                    allowNegative = mode == CARRY_BOTH,
+                )
+            }
+            cursor = cursor.minusMonths(1)
+        }
+        var carry = 0L
+        for (index in chain.lastIndex downTo 0) {
+            val step = chain[index]
+            val expense = monthlyExpenses[step.month] ?: 0L
+            val surplus = step.budgetMinor + carry - expense
+            carry = if (step.allowNegative) surplus else surplus.coerceAtLeast(0L)
+        }
+        return carry
     }
 
     private fun buildBudgetSavingsItems(
@@ -3500,8 +3556,13 @@ object LedgerPlugin : PluginModule {
         val previousMonth = currentMonth.minusMonths(1)
         val previousBudget = budgetForMonth(record, previousMonth)
         val previousClose = months.firstOrNull { it.month == previousMonth.toString() }
+        val previousCarryIn = if (previousBudget > 0L) {
+            closingCarryInMinor(entries, record, previousMonth, months)
+        } else {
+            0L
+        }
         val previousSurplus = if (previousBudget > 0L) {
-            previousBudget + closingCarryInMinor(entries, record, previousMonth, months) -
+            previousBudget + previousCarryIn -
                 sumExpenseMinor(
                     entriesInPeriod(entries, "month", previousMonth.atDay(1)),
                 )
@@ -3541,12 +3602,18 @@ object LedgerPlugin : PluginModule {
                             append(previousMonth)
                             append(" · 预算 ")
                             append(formatMinor(previousBudget))
+                            if (previousCarryIn != 0L) {
+                                append("（含结转 ")
+                                append(formatSignedMinor(previousCarryIn))
+                                append("）")
+                            }
                             append(" · 结余 ")
                             append(formatSignedMinor(previousSurplus))
                             if (previousSurplus > 0L && carryPot == null) {
                                 append(" · 请先选择存钱罐")
                             }
                         },
+                        subtitleMaxLines = 3,
                         trailing = formatSignedMinor(previousSurplus),
                         leadingText = "🐷",
                         groupTitle = "预算结转",
@@ -3634,6 +3701,7 @@ object LedgerPlugin : PluginModule {
                         id = "budget-close-adjust",
                         title = "补记账差额",
                         subtitle = "${lastClose.month} 结余增加 ${formatMinor(lastCloseAdjustment)}",
+                        subtitleMaxLines = 2,
                         trailing = "补存",
                         leadingText = "➕",
                         groupTitle = "预算结转",
@@ -3659,6 +3727,7 @@ object LedgerPlugin : PluginModule {
                     } else {
                         "结转到下月预算"
                     },
+                    subtitleMaxLines = 2,
                     trailing = if (
                         record.carryDestination == CARRY_DESTINATION_POT && carryPot != null
                     ) {
@@ -3766,7 +3835,7 @@ object LedgerPlugin : PluginModule {
                 }
                 PluginActionResult.Refresh(
                     message = "已补存 ${formatMinor(difference)}",
-                    sourceIds = listOf(SOURCE_BUDGET, SOURCE_BUDGET_RULES, SOURCE_BUDGET_CATEGORIES, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+                    sourceIds = listOf(SOURCE_ENTRIES, SOURCE_BUDGET, SOURCE_BUDGET_RULES, SOURCE_BUDGET_CATEGORIES, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
                 )
             }.getOrElse { error ->
                 PluginActionResult.Failure("补存失败：${error.message ?: "未知错误"}")
@@ -3860,7 +3929,7 @@ object LedgerPlugin : PluginModule {
                     SAVINGS_MODE_CARRY_NEXT -> "上月结余已结转到本月预算"
                     else -> "已清零上月结余"
                 },
-                sourceIds = listOf(SOURCE_BUDGET, SOURCE_BUDGET_RULES, SOURCE_BUDGET_CATEGORIES, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
+                sourceIds = listOf(SOURCE_ENTRIES, SOURCE_BUDGET, SOURCE_BUDGET_RULES, SOURCE_BUDGET_CATEGORIES, SOURCE_SAVINGS, SOURCE_SAVINGS_DETAIL),
             )
         }.getOrElse { error ->
             PluginActionResult.Failure("结算失败：${error.message ?: "未知错误"}")
@@ -4175,6 +4244,7 @@ object LedgerPlugin : PluginModule {
             id = entry.id,
             title = entry.category,
             subtitle = subtitle,
+            subtitleMaxLines = 2,
             trailing = formatAmount(entry),
             leadingText = emojiByCategory[entry.category] ?: categoryEmoji(entry.category),
             groupTitle = groupTitle,
@@ -4468,6 +4538,7 @@ object LedgerPlugin : PluginModule {
                     } else {
                         "请先新建一个存钱罐，自动存钱与预算结余将划入该罐"
                     },
+                    subtitleMaxLines = 2,
                     trailing = defaultPot?.name ?: "未设置",
                     leadingText = defaultPot?.emoji ?: "🐷",
                     clickAction = if (defaultPot != null) {
@@ -4486,6 +4557,7 @@ object LedgerPlugin : PluginModule {
                         roundUpPot != null -> "点击开启：按日累计零钱，月末存入 ${roundUpPot.name}"
                         else -> "新建存钱罐后可开启"
                     },
+                    subtitleMaxLines = 2,
                     trailing = if (roundUpEnabled) "已开启" else "已关闭",
                     leadingText = "🪙",
                     badge = if (roundUpEnabled) "已开启" else "",
@@ -4512,6 +4584,7 @@ object LedgerPlugin : PluginModule {
                         salaryPot != null -> "点击开启：工资入账时自动转入 ${salaryPot.name}"
                         else -> "新建存钱罐后可开启"
                     },
+                    subtitleMaxLines = 2,
                     trailing = if (salaryEnabled) "已开启" else "已关闭",
                     leadingText = "💼",
                     badge = if (salaryEnabled) "已开启" else "",
